@@ -8,6 +8,7 @@ import {catalog} from '../public/console.js'
 const legacy=process.env.JARVIS_LEGACY_SERVER
 const {createApp}=await import(legacy||'../server/app.mjs')
 import {Desktop} from '../server/desktop.mjs'
+import {MacActions} from '../server/mac-actions.mjs'
 import {execFileSync} from 'node:child_process'
 import {once} from 'node:events'
 
@@ -16,8 +17,10 @@ const temp=await mkdtemp(join(tmpdir(),'jarvis-check-'))
 const cwd=join(temp,'test-project')
 await mkdir(cwd)
 await writeFile(join(cwd,'notes.txt'),'原稿')
-const adminOrigin='http://127.0.0.1:48962'
-const origin='http://localhost:48963'
+const basePort=Number(process.env.JARVIS_TEST_PORT||48962)
+assert.ok(Number.isSafeInteger(basePort)&&basePort>=1024&&basePort<=65534)
+const adminOrigin='http://127.0.0.1:'+basePort
+const origin='http://localhost:'+(basePort+1)
 const sent=[]
 const threads=[
   {id:'one',title:'检查移动端项目导航',status:'active',canSteer:true,turnId:'turn1'},
@@ -69,12 +72,17 @@ for(const [i,project] of projects.entries()){
 }
 const assistant={async reply(b){return {text:'测试回答 · '+b.text}},cancel(){},close(){}}
 const speech={available:true,async recognize(bytes){assert.ok(bytes.length>0);return {text:'嗯，帮我看看客厅的灯有没有关。'}},close(){}}
-const app=createApp({assistant,speech,root:process.env.JARVIS_TEST_ROOT||process.cwd(),state:join(temp,'state'),origin,adminOrigin,projects,makeCodex,desktop})
+const simulated=[]
+const macActions=new MacActions({platform:'darwin',executor:async(file,args)=>{
+  simulated.push({file,args})
+  return {stdout:'ok'}
+}})
+const app=createApp({assistant,speech,macActions,root:process.env.JARVIS_TEST_ROOT||process.cwd(),state:join(temp,'state'),origin,adminOrigin,projects,makeCodex,desktop})
 const errors=[]
 let browser
 try{
   desktop.start([fixture])
-  for(const [server,port] of [[app.remote,48963],[app.local,48962]]){
+  for(const [server,port] of [[app.remote,basePort+1],[app.local,basePort]]){
     server.listen(port,'127.0.0.1')
     await once(server,'listening')
   }
@@ -100,6 +108,14 @@ try{
   await host.evaluate(()=>document.fonts.ready)
   assert.ok(await host.evaluate(()=>document.fonts.check('24px Pixel')))
   await host.screenshot({path:'build/check-settings.png'})
+  if(!legacy){
+    await host.click('[data-page=work]')
+    await host.waitForSelector('#activity .liveProject.limited')
+    assert.equal(await host.locator('#activity .liveTask').count(),0)
+    assert.match(await host.textContent('#activityScope'),/1 项仅状态/)
+    await host.click('#activitySettings')
+    await host.waitForSelector('#rootsPanel')
+  }
   await host.click('#setupGuide')
   await host.waitForSelector('#install[open]')
   for(const platform of ['Windows','iPhone','iPad']){
@@ -229,6 +245,27 @@ try{
   await phone.click('#macApps')
   await phone.getByRole('button',{name:'备忘录',exact:true}).click()
   await phone.getByText('确认在 Mac 上打开备忘录',{exact:true}).waitFor()
+  assert.equal(simulated.length,0)
+  await phone.click('#macApps')
+  await phone.getByRole('button',{name:'暂停音乐',exact:true}).click()
+  const confirmPause=phone.getByRole('button',{name:'确认让 Mac 音乐暂停',exact:true})
+  await confirmPause.waitFor()
+  assert.equal(simulated.length,0)
+  await confirmPause.click()
+  await phone.locator('#quickMessages').getByText(/应用状态已核对/).waitFor()
+  assert.equal(simulated.length,1)
+  assert.match(simulated[0].args[3],/\npause\n/)
+  assert.ok(await confirmPause.isDisabled())
+  await phone.fill('#question','在手机上导航到上海虹桥站')
+  await phone.click('#ask')
+  const route=phone.getByRole('link',{name:/在地图中规划路线/})
+  await route.waitFor()
+  assert.equal(await route.getAttribute('href'),'#')
+  await phone.fill('#question','项目状态')
+  await phone.click('#ask')
+  await phone.getByRole('button',{name:'查看全局执行中'}).click()
+  await phone.waitForSelector('#activity .liveTask')
+  await phone.click('#homeNav')
   await phone.screenshot({path:'build/check-chat.png'})
   await phone.click('#wideChat')
   phone.once('dialog',d=>d.accept())
@@ -327,6 +364,35 @@ try{
     const live=threads.find(t=>t.cwd===projects[1].cwd)
     live.status='active';live.inferred=true
     await phone.waitForFunction(()=>document.querySelector('#runningFilter').textContent==='执行中 3')
+    await phone.click('[data-page=work]')
+    await phone.waitForSelector('#activity .liveTask')
+    assert.equal(await phone.locator('#activity .liveProject').count(),3)
+    assert.equal(await phone.locator('#activity .limited button').count(),0)
+    assert.equal(await phone.textContent('#activityTitle'),'3 项任务执行中')
+    assert.equal(await phone.textContent('#activityBadge'),'3')
+    assert.match(await phone.textContent('#activityScope'),/2 个项目/)
+    await phone.evaluate(()=>document.querySelector('#toast').hidden=true)
+    await phone.screenshot({path:'build/check-global.png'})
+    for(const width of [320,375,768,1024,1270]){
+      await phone.setViewportSize({width,height:800})
+      await phone.evaluate(()=>document.fonts.ready)
+      assert.ok(await phone.evaluate(()=>['header','#activity','#workTabs','.liveProject'].every(s=>{
+        const n=document.querySelector(s);return n.scrollWidth<=n.clientWidth+1
+      })),'global view overflows at '+width)
+      if(width===1024)await phone.screenshot({path:'build/check-global-tablet.png'})
+    }
+    await phone.setViewportSize({width:390,height:844})
+    await phone.fill('#activityQuery',projects[1].name)
+    assert.equal(await phone.locator('#activity .liveProject').count(),1)
+    await phone.click('#activity .liveTask')
+    await phone.waitForSelector('#compose')
+    assert.equal(await phone.textContent('#threadName'),live.title)
+    await phone.click('#back')
+    await phone.waitForSelector('#activityQuery')
+    await phone.fill('#activityQuery','')
+    await phone.click('#sessionsTab')
+    await phone.selectOption('#project',projects[0].cwd)
+    await phone.waitForSelector('#threads .item')
     await phone.click('#runningFilter')
     await phone.locator('#threads').getByText('执行中 · 桌面',{exact:true}).waitFor()
     await phone.locator('#threads').getByText('示例网页',{exact:true}).waitFor()
@@ -337,6 +403,14 @@ try{
     host.once('dialog',d=>d.accept())
     await host.getByText('同步其他项目状态',{exact:true}).click()
     await phone.locator('#workActivity').getByText('未归入项目',{exact:true}).waitFor()
+    await phone.click('#activityTab')
+    await phone.locator('#activity .limited').getByText('未归入项目',{exact:true}).waitFor()
+    threads[0].status='idle'
+    await phone.waitForFunction(()=>document.querySelector('#activityBadge').textContent==='1')
+    assert.equal(await phone.locator('#activity .liveTask').count(),0)
+    threads[0].status='active'
+    await phone.waitForSelector('#activity .liveTask')
+    await phone.click('#sessionsTab')
     await phone.screenshot({path:'build/check-synced.png'})
     await host.getByText('关闭其他项目状态同步',{exact:true}).click()
     await phone.locator('#workActivity').getByText('其他工作区',{exact:true}).waitFor()

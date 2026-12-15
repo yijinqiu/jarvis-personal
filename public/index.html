@@ -53,6 +53,7 @@
     <header><span class="small"><img src="./icon-192.png" width="38" alt=""></span><h1 id="title">工作台</h1>
       <canvas width="52" height="8" class="wordmark homeLogo" aria-label="JARVIS"></canvas>
       <div id="workTabs" hidden>
+        <button id="activityTab" aria-pressed="false">全局执行中 <span id="activityBadge">…</span></button>
         <button id="sessionsTab" aria-pressed="true"><i data-icon="box"></i>会话</button>
         <button id="projectFiles" aria-pressed="false"><i data-icon="folder"></i>文件</button>
       </div>
@@ -84,7 +85,7 @@
           <div class="quickPresets">
             <button type="button" data-ask="哪些灯还开着？"><i data-icon="bulb"></i>查灯光</button>
             <button type="button" id="macApps"><i data-icon="display"></i>电脑应用</button>
-            <button type="button" id="appLinks"><i data-icon="chip"></i>米家场景</button>
+            <button type="button" id="appLinks"><i data-icon="chip"></i>设备快捷指令</button>
           </div>
           <form id="quickForm">
             <div id="quickVoice" hidden></div>
@@ -111,6 +112,25 @@
         <div id="projectTiles"></div>
         <p id="tileEmpty" hidden></p>
         </div>
+      </div>
+    </section>
+    <section class="page scroll" id="activity" aria-label="全局执行中" hidden>
+      <div class="activityBody">
+        <div class="liveHero">
+          <div>
+            <div class="liveSignal"><span class="led"></span>CODEX / <time id="activitySync">同步中</time></div>
+            <h2 id="activityTitle" aria-live="polite">正在读取执行状态…</h2>
+            <p id="activityScope"></p>
+          </div>
+          <div class="liveArt" data-scene="gate" aria-hidden="true"></div>
+        </div>
+        <div class="activityBar">
+          <div class="search"><i data-icon="search"></i><input type="search" id="activityQuery" aria-label="搜索执行中的项目或会话" placeholder="搜索项目或会话"></div>
+          <button id="activitySettings"><i data-icon="tune"></i>同步范围</button>
+        </div>
+        <p id="activityWarning" role="status" hidden></p>
+        <div id="activityList"></div>
+        <p id="activityEmpty" hidden></p>
       </div>
     </section>
     <section class="page" id="work">

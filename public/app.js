@@ -198,7 +198,7 @@ async function enter(){
   $('homeNav').hidden=me.admin&&!me.portal
   $('shell').classList.toggle('client',!$('homeNav').hidden)
   const desktopClient=['Mac','Windows'].includes(platform)&&!matchMedia('(max-width:700px)').matches
-  show(me.admin?(me.roots.length?'work':'settings'):(deepRemote||desktopClient?'remote':'home'))
+  show(me.admin?(me.roots.length?'activity':'settings'):(deepRemote||desktopClient?'remote':'home'))
 }
 let threads=[],selected=null,filter='all',mode='none',cwd='',cur=null,lastHistory='',pending=false
 const nameOf=path=>me.projects.find(p=>p.cwd===path)?.name||path?.split('/').pop()||''
@@ -211,11 +211,18 @@ function online(ok){
 }
 async function syncMe(){
   const host=await api('me')
-  const changed=JSON.stringify(host.roots)!==JSON.stringify(me?.roots)
+  const changed=host.id!==me?.id||JSON.stringify(host.roots)!==JSON.stringify(me?.roots)
+  if(me&&host.portal?.monitor!==me.portal?.monitor){
+    observedProjects=[];snapshotVersion='';listEpoch++;homeRequest=null;homeHasData=false
+    $('workActivity').replaceChildren();$('emptyActivity').replaceChildren();$('homeActivity').replaceChildren()
+    $('activityList').replaceChildren();activityKey=''
+  }
   me=host;online(true)
   $('approveDevice').hidden=!me.portal?.canApprove
   $('device').textContent=me.name
   if(changed){
+    fromActivity=false;activityKey='';lastSync=0
+    $('activityList').replaceChildren();$('activityQuery').value='';$('activityBadge').textContent='…'
     listEpoch++;reading++;dashboardKey='';homeHasData=false;homeRequest=null;snapshotVersion='';observedProjects=[];monitorError=false
     selected=null;cur=null;threads=[];cwd=me.roots[0]||''
     $('project').replaceChildren(...me.roots.map(r=>new Option(nameOf(r),r)))
@@ -243,29 +250,39 @@ function show(page,load=true){
   activePage=page
   $('shell').dataset.view=page
   document.querySelectorAll('.page').forEach(n=>n.hidden=n.id!==page)
-  const inWork=page==='work'||page==='files'
+  const inWork=page==='work'||page==='files'||page==='activity'
   $('workTabs').hidden=!inWork
+  $('activityTab').setAttribute('aria-pressed',String(page==='activity'))
   $('sessionsTab').setAttribute('aria-pressed',String(page==='work'))
   $('projectFiles').setAttribute('aria-pressed',String(page==='files'))
   $('projectFiles').disabled=!cwd
   document.querySelectorAll('nav button').forEach(n=>n.classList.toggle('on',n.dataset.page===(inWork?'work':page)))
-  $('title').textContent={home:'控制中心',work:'工作台',remote:'远程桌面',files:'工作台',settings:'设备与授权'}[page]
-  $('sectionTag').textContent={home:'HOME',work:'CODEX',remote:'REMOTE',files:'FILES',settings:'SYSTEM'}[page]
+  $('title').textContent={home:'控制中心',work:'工作台',activity:'工作台',remote:'远程桌面',files:'工作台',settings:'设备与授权'}[page]
+  $('sectionTag').textContent={home:'HOME',work:'CODEX',activity:'LIVE',remote:'REMOTE',files:'FILES',settings:'SYSTEM'}[page]
+  if(page==='activity'){renderActivity();if(load)handle(loadThreads)}
   if(page==='home'){$('home').scrollTop=0;tick();renderHome();handle(loadHome)}
   if(page==='settings')renderSettings()
   if(page==='remote')desktop.update(me.desktop)
   if(page==='files'&&load&&!dirty()&&!file)handle(()=>openDir(directory))
   if(page==='work'&&load)handle(loadThreads)
 }
-document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>show(b.dataset.page))
-$('sessionsTab').onclick=()=>show('work')
+document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>show(b.dataset.page==='work'?'activity':b.dataset.page))
+$('activityTab').onclick=()=>show('activity')
+$('sessionsTab').onclick=()=>{fromActivity=false;show('work')}
+$('activityQuery').oninput=renderActivity
+$('activitySettings').onclick=()=>{
+  show('settings')
+  const panel=$('rootsPanel')
+  panel?.scrollIntoView({block:'start'})
+  panel?.querySelector('.monitorSwitch')?.focus({preventScroll:true})
+}
 $('projectFiles').onclick=()=>handle(()=>openProjectFiles(cwd))
 $('pick').onclick=()=>show('settings')
 $('refresh').onclick=()=>handle(async()=>{
   await syncMe()
   if(activePage==='settings')renderSettings()
   if(activePage==='home')await loadHome()
-  if(activePage==='work')await loadThreads()
+  if(['work','activity'].includes(activePage))await loadThreads()
   if(activePage==='files'&&discard())await openDir(directory)
   toast('已刷新')
 })
@@ -283,6 +300,7 @@ function status(t){
   return {started:'最近已开始',completed:'上次已完成',aborted:'上次已中断'}[t.lastEvent]||'历史记录'
 }
 let observedProjects=[],snapshotVersion='',lastReadAt=0,watching=false,monitorError=false
+let activityKey='',fromActivity=false,lastSync=0,activityFailed=false
 const extraCount=()=>observedProjects.reduce((number,item)=>number+item.active,0)
 const isRunning=t=>t.status==='active'
 const runningCount=()=>threads.filter(isRunning).length+extraCount()
@@ -302,6 +320,7 @@ function showObserved(id,query=''){
   }
 }
 function updateThreads(data){
+  lastSync=Date.now()
   if(data.unchanged)return false
   mode=data.mode;threads=data.threads;snapshotVersion=data.version||''
   observedProjects=Array.isArray(data.observed)?data.observed.filter(p=>typeof p?.name==='string'&&Number.isSafeInteger(p.active)&&p.active>0):[]
@@ -314,7 +333,80 @@ function updateThreads(data){
   }
   threads.sort((a,b)=>Number(isRunning(b))-Number(isRunning(a))||b.updatedAt-a.updatedAt)
   homeHasData=true
+  updateBadge()
   return true
+}
+function updateBadge(){
+  const total=runningCount()
+  $('activityBadge').textContent=!homeHasData?'…':monitorError?(total?total+'+':'—'):String(total)
+}
+function renderActivity(){
+  if(activePage!=='activity'||!me)return
+  const partial=monitorError||!homeHasData||activityFailed
+  const q=$('activityQuery').value.trim().toLowerCase()
+  const total=runningCount(),all=threads.filter(isRunning)
+  $('activitySettings').hidden=!hostWindow&&!me.portal?.manager&&!me.admin
+  $('activitySync').textContent=activityFailed?'同步暂停':!homeHasData?'同步中':new Date(lastSync).toTimeString().slice(0,8)+' 同步'
+  const key=JSON.stringify([q,homeHasData,monitorError,activityFailed,me.portal?.monitor,observedProjects,
+    all.map(t=>[t.id,t.cwd,t.title,t.inferred,t.updatedAt])])
+  if(activityKey===key)return
+  activityKey=key
+  const grouped=new Map()
+  for(const t of all){
+    if(!grouped.has(t.cwd))grouped.set(t.cwd,{root:t.cwd,name:nameOf(t.cwd),tasks:[],updatedAt:0})
+    const item=grouped.get(t.cwd)
+    item.tasks.push(t)
+    item.updatedAt=Math.max(item.updatedAt,Number(t.updatedAt)||0)
+  }
+  const named=me.portal?.monitor===true
+  const rows=[...grouped.values(),...observedProjects].sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))
+  const projectCount=grouped.size+(named?observedProjects.filter(p=>p.name!=='未归入项目').length:0)
+  $('activityTitle').textContent=activityFailed?'等待重新同步':!homeHasData?'正在读取执行状态…':!total&&partial?'暂时无法确认全部任务':
+    !total?'暂无执行中的任务':(partial?'至少 ':'')+total+' 项任务执行中'
+  const scope=[
+    projectCount?projectCount+' 个项目':'',all.length?all.length+' 条会话':'',
+    extraCount()?extraCount()+' 项仅状态':''
+  ].filter(Boolean)
+  $('activityScope').replaceChildren(...(!homeHasData?['正在连接 Mac mini']:scope.length?scope:['窗口在前台时自动同步']).map(label=>el('span',label)))
+  const warning=activityFailed?(homeHasData?'当前显示上次同步的结果，正在重试。':'无法读取任务状态，正在重试。'):
+    monitorError?'其他工作区状态暂不可用，稍后会自动重试。':
+    extraCount()&&!named?'其他工作区只显示合计。可在 Mac 或管理设备中开启「同步其他项目状态」查看项目名称。':''
+  $('activityWarning').hidden=!warning;$('activityWarning').textContent=warning
+  const list=$('activityList'),focus=document.activeElement?.dataset?.task
+  list.replaceChildren()
+  for(const [i,p] of rows.entries()){
+    const match=p.name.toLowerCase().includes(q)
+    const tasks=p.tasks?.filter(t=>match||String(t.title).toLowerCase().includes(q))
+    if(!match&&!tasks?.length)continue
+    const card=el('section','','liveProject'+(tasks?'':' limited'))
+    const top=el('div','','liveTop'),info=el('div')
+    info.append(el('h3',p.name),el('small',(tasks?'已授权':'仅状态')+(p.updatedAt?' · '+when(p.updatedAt):'')))
+    top.append(tileArt(...projectArt(p.name,i)),info,el('span',(p.tasks?.length||p.active)+' 项','liveNumber'))
+    card.append(top)
+    for(const task of tasks||[]){
+      const b=button('','liveTask',()=>openLiveTask(task.id))
+      b.dataset.task=task.id
+      const desc=el('span')
+      desc.append(el('span',task.title||'未命名会话','liveName'),el('small',status(task)+' · '+when(task.updatedAt)))
+      b.append(desc,icon('web'));card.append(b)
+    }
+    if(!tasks)card.append(el('p','仅同步执行数量，未开放会话和文件。'))
+    list.append(card)
+  }
+  if(focus)Array.from(list.querySelectorAll('button')).find(b=>b.dataset.task===focus)?.focus({preventScroll:true})
+  $('activityEmpty').hidden=!!list.childElementCount||!homeHasData
+  $('activityEmpty').textContent=q?'没有匹配的项目或会话':monitorError?'已授权项目中暂无执行中的任务。':'任务开始后会自动出现在这里。可切到「会话」查看历史或新建任务。'
+}
+async function openLiveTask(id){
+  if(pending)return toast('正在提交指令，请稍候。')
+  const t=threads.find(t=>t.id===id&&isRunning(t)&&me.roots.includes(t.cwd))
+  if(!t)return toast('这项任务的状态已变化，请刷新。')
+  if(selected!==id&&$('command').value.trim()&&!confirm('放弃当前未发送的草稿？'))return
+  if(selected!==id)$('command').value=''
+  cwd=t.cwd;$('project').value=cwd;$('search').value='';filter='all'
+  document.querySelectorAll('[data-filter]').forEach(n=>n.classList.toggle('on',n.dataset.filter==='all'))
+  show('work',false)
+  await choose(id,true,true)
 }
 function displayThreads(){
   const q=cwd?$('search').value.trim().toLowerCase():''
@@ -350,17 +442,24 @@ async function loadThreads(quiet=false){
   if(!me)return
   const epoch=++listEpoch
   const prev=threads.find(t=>t.id===selected)
-  const data=await api('threads',quiet?{since:snapshotVersion}:{})
-  if(epoch!==listEpoch||!me||activePage!=='work')return
+  let data
+  try{data=await api('threads',quiet?{since:snapshotVersion}:{})}
+  catch(error){
+    if(epoch===listEpoch&&activePage==='activity'&&me){activityFailed=true;renderActivity()}
+    throw error
+  }
+  if(epoch!==listEpoch||!me||!['activity','work'].includes(activePage))return
   const changed=updateThreads(data)
+  activityFailed=false
   if(changed||!quiet){
     $('new').disabled=mode==='readonly-history'
     for(const option of $('project').options){
       const count=threads.filter(t=>t.cwd===option.value&&isRunning(t)).length
       option.textContent=nameOf(option.value)+(count?' · '+count:'')
     }
-    displayThreads()
+    if(activePage==='work')displayThreads()
   }
+  if(activePage==='activity'){renderActivity();return}
   if(!cwd)return
   if(selected===null){
     const first=threads.find(t=>t.cwd===cwd)
@@ -370,11 +469,12 @@ async function loadThreads(quiet=false){
   const refresh=!quiet||now?.status!==prev?.status||now?.updatedAt!==prev?.updatedAt||Date.now()-lastReadAt>=8000
   if(selected&&!pending&&refresh)await readThread(selected)
 }
-async function choose(id,open=true){
+async function choose(id,open=true,globalView=false){
   if(pending||!cwd)return
   if(id!==selected&&$('command').value.trim()&&!confirm('放弃当前未发送的草稿？'))return
   consoleUI.stopVoice()
   if(selected!==id){$('command').value='';$('voiceNote').hidden=true}
+  fromActivity=globalView
   selected=id;cur=null;lastHistory=''
   $('workspace').classList.toggle('opened',open)
   $('compose').hidden=true
@@ -401,6 +501,11 @@ async function readThread(id){
   const {thread:t,items}=await api('read',{id})
   if(id!==selected||call!==reading||!me)return
   cur=t;lastReadAt=Date.now()
+  const index=threads.findIndex(item=>item.id===id&&item.cwd===t.cwd)
+  if(index>=0&&threads[index].status!==t.status&&Number(t.updatedAt)>=Number(threads[index].updatedAt)){
+    threads[index]=t;snapshotVersion=''
+    updateBadge();displayThreads();renderActivity();renderHome()
+  }
   $('threadName').textContent=t.title
   $('taskState').textContent=status(t)
   $('taskState').className='tag '+t.status
@@ -431,7 +536,10 @@ async function readThread(id){
 }
 $('search').oninput=displayThreads
 $('new').onclick=()=>handle(()=>choose(''))
-$('back').onclick=()=>{consoleUI.stopVoice();$('workspace').classList.remove('opened')}
+$('back').onclick=()=>{
+  consoleUI.stopVoice();$('workspace').classList.remove('opened')
+  if(fromActivity){fromActivity=false;show('activity')}
+}
 $('project').onchange=()=>{
   if($('command').value.trim()&&!confirm('放弃当前未发送的草稿？')){$('project').value=cwd;return}
   consoleUI.stopVoice();$('voiceNote').hidden=true
@@ -1050,13 +1158,13 @@ async function poll(){
        (previous.pairUntil&&!me.pairUntil)))renderSettings()
     if(me.portal?.relay)accessUI.relayStatus(me.portal.relay)
     if(me.portal?.version>=4)await watchTasks()
-    else if(activePage==='work'&&cwd&&!pending)await loadThreads()
+    else if((activePage==='work'||activePage==='activity')&&!pending)await loadThreads()
     else if(activePage==='home')await loadHome()
   }catch(e){if(e.status)toast(e.message)}
   finally{checking=false}
 }
 async function watchTasks(){
-  if(!me||watching||document.hidden||pending||!['home','work'].includes(activePage)||!(me.portal?.version>=4))return
+  if(!me||watching||document.hidden||pending||!['home','work','activity'].includes(activePage)||!(me.portal?.version>=4))return
   watching=true
   try{
     if(activePage==='home')await loadHome(true)

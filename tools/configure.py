@@ -13,6 +13,7 @@ LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 PATTERNS = (
     "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", ".gitignore", ".gitattributes",
     "package.json", "package-lock.json", "启动贾维斯.command", "docs/tailscale.md",
+    "docs/activity.png", "docs/home.png", "docs/commands.png",
     "apple/*.md", "apple/Jarvis.xcodeproj/project.pbxproj", "apple/Jarvis/*.swift",
     "apple/Jarvis/Info.plist", "apple/Jarvis/Assets.xcassets/**/Contents.json",
     "apple/Jarvis/Assets.xcassets/**/AppIcon.png", "apple/Tests/*.swift",

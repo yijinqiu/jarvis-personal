@@ -173,9 +173,13 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
         if(route==='/api/confirm-light')return json(await house.confirm(b.id,device.id))
         if(route==='/api/confirm-lan')return json(await lan.confirm(b.id,device.id))
         if(route==='/api/confirm-mac'){
-          if(!local&&(!desktop.status.available||!desktop.status.enabled||!desktop.status.inputEnabled))
-            fail('Mac 已停用远程操作。',403)
-          return json({text:(await macActions.execute(b.id,device.id)).message})
+          const requireControl=()=>{
+            access.check(auth,local,base)
+            if(!local&&(!desktop.status.available||!desktop.status.enabled||!desktop.status.inputEnabled))
+              fail('Mac 已停用远程操作。',403)
+          }
+          requireControl()
+          return json({text:(await macActions.execute(b.id,device.id,requireControl)).message})
         }
         if(local||manager){
           if(native&&route==='/api/manager')return json(access.setManager(b.id,b.enabled))

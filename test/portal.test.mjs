@@ -304,6 +304,21 @@ test('Mac requests require independent confirmation and respect a local stop bef
   assert.deepEqual(calls[1],{id:remote.id,token:'test'})
 })
 
+test('A local stop during Mac action preparation cancels the effect',async t=>{
+  const desktop={status:{available:true,enabled:true,inputEnabled:true},close(){}}
+  let executed=false
+  const {remote,post}=fixture(t,{desktop,macActions:{
+    async execute(token,id,authorize){
+      desktop.status.inputEnabled=false
+      authorize()
+      executed=true
+      return {message:'unexpected'}
+    }
+  }})
+  assert.equal((await post(remote,'confirm-mac',{id:'test'})).status,403)
+  assert.equal(executed,false)
+})
+
 test('LAN lamp configuration stays local and commands never pass through the model or optional gateway',async t=>{
   const calls=[]
   const lan={setup:()=>({lights:[{name:'台灯',ip:'192.168.0.20'}],configured:true}),

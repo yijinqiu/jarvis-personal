@@ -55,6 +55,10 @@
 .quickPresets button i{width:16px;height:16px;color:#fdcb74}
 .quickPresets button:nth-child(2) i{color:#89dcff}
 .quickPresets button:last-child i{color:#ff9eca}
+#appLinks{flex:1.45}
+@media(max-width:370px),(min-width:701px) and (max-width:1000px){
+  .quickPresets:has(#appLinks:not([hidden])) button i{display:none}
+}
 #quickForm,.inputBox{position:relative}
 .draftLine{background:#0c102a;border:1px solid #4e5583;box-shadow:inset 0 2px #090b1f;gap:6px;padding:7px 10px}
 .draftLine:focus-within{border-color:var(--mint)}
@@ -123,6 +127,12 @@
 .stationActions button{min-height:36px}
 #settingsCheck{margin-top:12px}
 #custom .siteRow .runShortcut{font-size:14px;max-width:39%}
+.deviceLabel,.deviceHint{overflow-wrap:anywhere}
+.deviceApps,.deviceSamples{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-block:12px}
+.deviceApps a,.deviceSamples button{min-height:44px;align-items:center;justify-content:center;padding:6px 3px;font-size:16px}
+.deviceSamples button[aria-pressed=true]{color:var(--mint);border-color:var(--mint);background:#16343f}
+#customBody .deviceHint:not(:empty){border-left:3px solid var(--mint);padding:10px 12px;background:#1c2546;color:#d5e6ff;line-height:1.65}
+.deviceHint:empty{display:none}
 .siteForm textarea{width:100%;font-size:16px}
 .panel details[open]{padding:0 14px 12px}
 .panel summary{color:var(--mint);font:16px var(--px)}
