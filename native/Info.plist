@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>JarvisHost</string>
+  <key>CFBundleIdentifier</key><string>com.jarvis.localhost</string>
+  <key>CFBundleName</key><string>JarvisHost</string>
+  <key>CFBundleDisplayName</key><string>贾维斯远控助手</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSScreenCaptureUsageDescription</key><string>只有在本机允许远程查看后，贾维斯才会共享您选择的显示器。</string>
+</dict></plist>

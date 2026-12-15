@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d1c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="贾维斯">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./touch.png">
+<link rel="icon" href="./icon-192.png">
+<link rel="preload" as="font" href="./fonts/pixel.woff2" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./app.css">
+<link rel="stylesheet" href="./voice.css">
+<link rel="stylesheet" href="./console.css">
+<title>贾维斯 · JARVIS</title>
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<section id="gate">
+  <div class="cabinet">
+    <div class="art" data-scene="gate">
+      <canvas width="52" height="8" class="wordmark" aria-label="JARVIS"></canvas><span>贾维斯 · 个人控制台</span></div>
+    <form id="pair" hidden>
+      <h1>连接 Mac mini</h1>
+      <p id="gateTip">首次使用，在 Mac mini 上开启配对。此设备会保存密钥，以后从同一个图标打开即可。</p>
+      <div id="credentials">
+        <label for="deviceName">本机名称</label><input id="deviceName" required maxlength="40" autocomplete="off">
+        <div id="pinInput"><label for="code">4 位配对码</label><input id="code" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="••••" required autocomplete="off"></div>
+      </div>
+      <button class="main wide" id="connect">配对并连接</button>
+      <button type="button" class="wide" id="requestAccess" hidden>让 iPhone 或 Mac 授权</button>
+      <div id="requestStatus" aria-live="polite" hidden></div>
+      <p class="tip" id="installTip">iPhone 和 iPad 建议先用 Safari 分享菜单添加到主屏幕，再从图标打开并配对。</p>
+      <button type="button" class="manualLink" id="pairHelp">查看安装步骤</button>
+    </form>
+    <div id="loading"><span id="bootStatus">正在验证设备…</span><button type="button" class="manualLink" id="retryLogin" hidden>立即重试</button></div>
+  </div>
+</section>
+<div id="shell" hidden>
+  <aside>
+    <div class="brand"><img src="./icon-192.png" alt=""><canvas width="52" height="8" class="wordmark" aria-label="JARVIS"></canvas></div>
+    <nav>
+      <button data-page="home" id="homeNav" hidden><i data-icon="grid"></i>首页</button>
+      <button data-page="work" class="on"><i data-icon="box"></i>工作台</button>
+      <button data-page="remote"><i data-icon="display"></i><span class="large">远程桌面</span><span class="small">远控</span></button>
+      <button data-page="settings"><i data-icon="tune"></i><span class="large">设备与授权</span><span class="small">设备</span></button>
+    </nav>
+    <div class="cityRail" data-scene="rail"></div>
+    <div class="node"><b><span class="led"></span> Mac mini</b><small class="linkState">连接中</small></div>
+  </aside>
+  <main>
+    <header><span class="small"><img src="./icon-192.png" width="38" alt=""></span><h1 id="title">工作台</h1>
+      <canvas width="52" height="8" class="wordmark homeLogo" aria-label="JARVIS"></canvas>
+      <div id="workTabs" hidden>
+        <button id="sessionsTab" aria-pressed="true"><i data-icon="box"></i>会话</button>
+        <button id="projectFiles" aria-pressed="false"><i data-icon="folder"></i>文件</button>
+      </div>
+      <span id="sectionTag" aria-hidden="true"></span><span id="device"></span><span class="small"><span class="led"></span> Mac mini</span>
+      <time id="clock" aria-label="本地时间"></time>
+      <button class="sq" id="refresh" aria-label="刷新"><i data-icon="refresh"></i></button>
+    </header>
+    <div id="offline" hidden>已离线，正在重新连接。以下为断开前的内容。</div>
+    <section class="page scroll" id="home" aria-label="控制中心" hidden>
+      <div class="deck">
+        <section id="quick" aria-label="临时对话">
+          <div class="quickTop">
+            <h2><i data-icon="box"></i>临时对话</h2>
+            <span class="pulse" id="quickStatus">READY</span>
+            <button type="button" id="resetChat" title="清空临时对话" aria-label="清空临时对话"><i data-icon="plus"></i></button>
+            <button type="button" id="wideChat" title="展开对话" aria-label="展开对话" aria-pressed="false"><i data-icon="expand"></i></button>
+          </div>
+          <div class="chatStage" id="chatStage">
+            <div class="quickWelcome">
+              <div class="projection" data-scene="beacon"></div>
+              <div class="telemetry">
+                <div class="signal"><span aria-hidden="true"></span><span id="relayState">连接中</span></div>
+                <b id="welcomeLine">我在，想聊什么？</b>
+                <div class="dateRow"><time id="localTime" aria-label="本地时间"></time><span id="localDay"></span></div>
+              </div>
+            </div>
+            <div id="quickMessages" role="log" aria-live="polite"></div>
+          </div>
+          <div class="quickPresets">
+            <button type="button" data-ask="哪些灯还开着？"><i data-icon="bulb"></i>查灯光</button>
+            <button type="button" id="macApps"><i data-icon="display"></i>电脑应用</button>
+            <button type="button" id="appLinks"><i data-icon="chip"></i>米家场景</button>
+          </div>
+          <form id="quickForm">
+            <div id="quickVoice" hidden></div>
+            <div class="draftLine"><span aria-hidden="true">&gt;</span><textarea id="question" rows="1" maxlength="4000" placeholder="问贾维斯，或输入指令…" aria-label="临时对话草稿"></textarea></div>
+            <div class="padActions"><button type="button" id="speak" class="talk"><i data-icon="mic"></i>按住说话</button><button type="submit" class="sendKey" id="ask"><span aria-hidden="true">A</span>发送</button></div>
+          </form>
+        </section>
+        <div class="deskContent">
+        <div class="deckHead" id="sitesTitle"><h2>常用网站 <span id="siteCount"></span></h2>
+          <button id="lookupSite" class="deckAction" aria-label="搜索网站" aria-expanded="false"><i data-icon="search"></i></button>
+          <button id="manageLinks" class="deckAction"><i data-icon="edit"></i>编辑</button>
+        </div>
+        <input id="siteQuery" aria-label="按名称或路径查找网站" type="search" placeholder="输入网页名或路径…" hidden>
+        <div id="siteTiles" aria-label="网站快捷方式"></div>
+        <div class="pager"><button id="olderSites" aria-label="上一组网站"><i data-icon="left"></i></button><div id="sitePages"></div><button id="newerSites" aria-label="下一组网站"><i data-icon="left"></i></button></div>
+        <div id="siteLabel" aria-live="polite"></div>
+        <div class="deckHead">
+          <h2>我的项目 <span id="totalProjects"></span></h2>
+          <button id="activeOnly" class="deckAction" aria-pressed="false">执行中</button>
+          <button id="findProject" class="deckAction" aria-label="搜索项目" aria-expanded="false"><i data-icon="search"></i></button>
+        </div>
+        <input id="projectQuery" aria-label="按名称查找项目" type="search" placeholder="搜索项目名称" hidden>
+        <div id="homeActivity" hidden></div>
+        <div id="projectTiles"></div>
+        <p id="tileEmpty" hidden></p>
+        </div>
+      </div>
+    </section>
+    <section class="page" id="work">
+      <div id="emptyActivity" hidden></div>
+      <div id="empty" class="placeholder" hidden>
+        <div class="art" data-scene="gate"></div>
+        <h2>选择要接入的项目</h2><p>授权后，可以查看项目会话、发送任务和编辑文件。</p><button class="main" id="pick">选择项目</button>
+      </div>
+      <div id="workspace" class="split">
+        <div class="list">
+          <div class="bar"><select class="projects" id="project" aria-label="项目"></select><button id="new" class="sq main" title="新建任务" aria-label="新建任务"><i data-icon="plus"></i></button></div>
+          <div class="search"><i data-icon="search"></i><input id="search" type="search" placeholder="搜索会话" aria-label="搜索会话"></div>
+          <div class="row tabs"><button class="on" data-filter="all">本项目</button><button data-filter="active" id="runningFilter">执行中</button><span id="count"></span></div>
+          <div id="workActivity" hidden></div>
+          <div id="threads" class="scroll"></div>
+          <div class="pocket" data-scene="gate"></div>
+        </div>
+        <div class="detail">
+          <div class="bar threadHead"><button class="sq small" id="back"><i data-icon="left"></i></button><b id="threadName">项目动态</b><span id="taskState"></span></div>
+          <div id="history" class="scroll"></div>
+          <form id="compose" hidden>
+            <div class="hint" id="notice"></div>
+            <div class="inputBox"><textarea id="command" rows="3" maxlength="16000" placeholder="向 Codex 下达指令…" aria-label="任务指令" required></textarea>
+              <div id="voiceNote" hidden></div>
+              <div class="row"><button type="button" id="mic" class="talk" title="按住说话" aria-label="语音输入"><i data-icon="mic"></i>按住说话</button>
+              <button id="stop" type="button" class="danger" hidden>停止任务</button><button id="send" class="main">发送</button></div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+    <section class="page" id="remote" hidden>
+      <div class="bar toolbar">
+        <select id="display" aria-label="显示器"><option>主显示器</option></select>
+        <select id="quality" aria-label="画质"><option>流畅 · 720p</option><option selected>清晰 · 1080p</option><option>高清 · 1440p60</option></select>
+        <button id="control" disabled>仅查看</button>
+        <button id="expand" class="sq" title="全屏" aria-label="全屏"><i data-icon="expand"></i></button>
+        <button id="stream" class="main">连接桌面</button>
+      </div>
+      <div id="screen"><canvas id="video" tabindex="0" hidden aria-label="Mac 桌面"></canvas>
+        <div id="screenTip" class="placeholder"><div class="art" data-scene="gate"></div><h2>Mac mini</h2><p id="screenMessage"></p><button id="directControl" class="main" hidden>连接并控制</button><div id="remoteCheck"></div></div>
+      </div>
+      <div class="bar tools"><span id="stats"></span><label><input type="checkbox" id="mapCtrl"> Ctrl 映射 ⌘</label><button id="enterText">输入文字</button><button id="rightClick">右键</button></div>
+    </section>
+    <section class="page split" id="files" hidden>
+      <div class="list">
+        <div class="bar"><select id="fileProject" class="projects" aria-label="文件项目"></select><button id="upload" class="sq main" title="上传文件" aria-label="上传文件"><i data-icon="upload"></i></button><input type="file" hidden id="choose"></div>
+        <div class="bar crumbs"><button id="parent">上一级</button><span id="path"></span></div>
+        <div class="scroll" id="entries"></div>
+      </div>
+      <div class="detail"><div class="bar"><button class="sq small" id="fileBack"><i data-icon="left"></i></button><b id="filename">文件预览</b><button id="download" disabled>下载</button><button id="save" class="main" disabled>保存</button></div>
+        <div id="preview" class="placeholder"><i data-icon="folder"></i><p>选择项目内的文件</p></div>
+        <img id="image" hidden alt="图片预览"><textarea spellcheck="false" id="editor" hidden aria-label="编辑文件"></textarea>
+        <div class="hint" id="fileStatus">支持编辑 1 MB 以内的 UTF-8 文本，单次传输上限 32 MB。</div>
+      </div>
+    </section>
+    <section class="page scroll" id="settings" hidden>
+      <div id="station" data-scene="wide">
+        <div class="stationText">
+          <div class="eyebrow">JARVIS / HOST</div>
+          <h2>Mac mini</h2>
+          <div id="hostSummary"></div>
+        </div>
+        <div class="stationActions"><button id="openControl" class="main" hidden><i data-icon="tune"></i>本机远控设置</button><button id="approveDevice" hidden><i data-icon="lock"></i>授权新设备</button><button id="setupGuide"><i data-icon="display"></i>安装到其他设备</button></div>
+      </div>
+      <div id="settingsBody"></div>
+    </section>
+  </main>
+</div>
+<dialog id="custom" aria-labelledby="customTitle">
+  <div class="guideHead"><h2 id="customTitle">快捷方式</h2><button class="sq" id="closeCustom" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <div id="customBody"></div>
+</dialog>
+<dialog id="install" aria-labelledby="guideTitle">
+  <div class="guideHead"><h2 id="guideTitle">安装贾维斯</h2><button class="sq" id="closeGuide" aria-label="关闭安装说明"><i data-icon="close"></i></button></div>
+  <div class="guideTabs" role="group" aria-label="选择设备">
+    <button data-platform="Windows">Windows</button><button data-platform="Mac">MacBook</button><button data-platform="iPhone">iPhone</button><button data-platform="iPad">iPad</button>
+  </div>
+  <div id="guideSteps"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

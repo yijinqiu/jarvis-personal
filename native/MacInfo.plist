@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.jarvis.personal.mac</string>
+<key>CFBundleName</key><string>贾维斯</string>
+<key>CFBundleDisplayName</key><string>贾维斯</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleExecutable</key><string>Jarvis</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>NSScreenCaptureUsageDescription</key><string>已配对设备连接并且允许远程查看时，共享选定的显示器。</string>
+<key>NSMicrophoneUsageDescription</key><string>按住说话时采集语音，由本机转写并整理为可编辑草稿。</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>本机语音模型不可用时，可使用系统听写识别语音指令。</string>
+<key>CFBundleIconFile</key><string>Jarvis.icns</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSDocumentsFolderUsageDescription</key><string>贾维斯需要访问文稿中的本地工作区。控制端只能读写你在「设备与授权」中勾选的项目。</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict></plist>

@@ -1,0 +1,489 @@
+import {freshMs,indexedThreads,latestTurns,observed,otherProjects,rootThread} from './activity.mjs';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { createReadStream, realpathSync, statSync } from 'node:fs';
+import { realpath, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+const STATUS = new Set(['active', 'idle', 'notLoaded', 'error']);
+const textOf = value => typeof value === 'string' ? value : '';
+const statusOf = t => t?.status?.type === 'systemError' ? 'error' : STATUS.has(t?.status?.type) ? t.status.type : 'unknown';
+const within = (root, candidate) => candidate === root || candidate.startsWith(root + path.sep);
+const input = text => [{ type: 'text', text, text_elements: [] }];
+
+/** Only a deliberately small public subset is exposed. Never return reasoning,
+ * raw response items, developer instructions, auth/config, or arbitrary tool arguments. */
+function publicItem(item, fallbackId) {
+  const kind = textOf(item?.type).replace(/_/g, '').toLowerCase();
+  let type, text;
+  if (kind === 'usermessage') {
+    type = 'user'; text = (item.content || []).filter(c => c.type === 'text' || c.type === 'input_text').map(c => textOf(c.text)).join('\n');
+  } else if (kind === 'agentmessage') {
+    if (item.phase && !['commentary', 'final_answer', 'partial_answer', 'final'].includes(item.phase)) return null;
+    const display = item.moderation?.display;
+    if (display && display.mode !== 'show') return null;
+    type = 'assistant'; text = textOf(item.text) || (Array.isArray(item.content) ? item.content.map(c => textOf(c.text)).join('\n') : textOf(item.content));
+  } else if (kind === 'commandexecution') {
+    type = 'command'; text = [textOf(item.command), textOf(item.aggregatedOutput ?? item.aggregated_output)].filter(Boolean).join('\n');
+  } else if (kind === 'filechange') {
+    type = 'file'; text = (Array.isArray(item.changes) ? item.changes : []).map(c => [textOf(c.path), textOf(c.diff)].filter(Boolean).join('\n')).join('\n\n');
+  } else if (kind === 'plan') { type = 'plan'; text = textOf(item.text); }
+  else return null;
+  return text ? { id: textOf(item.id) || fallbackId, type, text: text.slice(0, 100_000) } : null;
+}
+
+/** Deny unsolicited permission grants instead of auto-approving remote commands. */
+export function deniedRequest(method) {
+  if (['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) return { decision: 'decline' };
+  if (['execCommandApproval', 'applyPatchApproval'].includes(method)) return { decision: 'denied' };
+  if (method === 'item/permissions/requestApproval') return { permissions: {}, scope: 'turn' };
+  if (method === 'item/tool/requestUserInput') return { answers: {} };
+  return null;
+}
+
+class Rpc {
+  constructor(child, timeoutMs, notify, onDisconnect) {
+    this.child = child; this.timeoutMs = timeoutMs; this.notify = notify;
+    this.onDisconnect = onDisconnect; this.pending = new Map(); this.counter = 0; this.dead = false;
+    let buffer = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', data => {
+      buffer += data;
+      if (buffer.length > 32 * 1024 * 1024) { this.close(); return; }
+      let end;
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, end); buffer = buffer.slice(end + 1);
+        if (!line.trim()) continue;
+        let message;
+        try { message = JSON.parse(line); } catch { this.close(); return; }
+        if (message.method && message.id !== undefined) {
+          const answer = deniedRequest(message.method);
+          this.write(answer ? { id: message.id, result: answer } : { id: message.id, error: { code: -32601, message: '贾维斯未授权此请求' } });
+        } else if (message.method) this.notify(message.method, message.params || {});
+        else {
+          const waiter = this.pending.get(message.id);
+          if (!waiter) continue;
+          this.pending.delete(message.id); clearTimeout(waiter.timer);
+          if (message.error) waiter.reject(new Error(`Codex 请求失败：${textOf(message.error.message).slice(0, 500) || '协议错误'}`));
+          else waiter.resolve(message.result);
+        }
+      }
+    });
+    // Drain stderr without publishing local paths, configuration, or credentials.
+    child.stderr?.on('data', () => {});
+    child.stdin.on('error', () => this.fail());
+    child.on('error', () => this.fail()); child.on('exit', () => this.fail());
+  }
+  write(value) { if (!this.dead) this.child.stdin.write(JSON.stringify(value) + '\n'); }
+  request(method, params) {
+    if (this.dead) return Promise.reject(new Error('Codex 连接已断开，请刷新后重试'));
+    const id = ++this.counter;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error('Codex 请求超时；执行结果不确定，请先刷新，勿重复发送'));
+        this.close();
+      }, this.timeoutMs);
+      this.pending.set(id, { resolve, reject, timer }); this.write({ id, method, params });
+    });
+  }
+  fail() {
+    if (this.dead) return;
+    this.dead = true;
+    for (const waiter of this.pending.values()) { clearTimeout(waiter.timer); waiter.reject(new Error('Codex 连接中断；请检查任务状态后再操作')); }
+    this.pending.clear(); this.onDisconnect();
+  }
+  close() { this.fail(); this.child.stdin.destroy(); this.child.kill(); }
+}
+
+/** Node 24 adapter. `rpc` is an injectable { request, close? } for offline tests.
+ * Keep ONE instance for the lifetime of the HTTP server, not per browser request.
+ * Proxy mode describes the connected runtime, not every Codex process on the Mac.
+ * Browser reconnection does not close this instance or restart a task.
+ */
+export class Codex {
+  constructor({ roots = [], rpc, mode = 'managed', executable = 'codex', socketPath,
+    codexHome = process.env.CODEX_HOME || path.join(homedir(), '.codex'), timeoutMs = 15_000,
+    retryMs = 10_000, spawnProcess = spawn, readOnlyFallback = true } = {}) {
+    if (!Array.isArray(roots)) throw new Error('项目目录必须为绝对路径数组');
+    this.roots = [...new Set(roots.map(root => {
+      if (typeof root !== 'string' || !path.isAbsolute(root)) throw new Error('项目目录必须为绝对路径');
+      try { const result = realpathSync(root); if (!statSync(result).isDirectory()) throw new Error(); return result; }
+      catch { throw new Error('授权项目目录不存在或不可读取'); }
+    }))];
+    this.rpc = rpc || null; this.injected = !!rpc; this.mode = rpc ? mode : 'disconnected';
+    this.executable = executable; this.socketPath = socketPath; this.codexHome = codexHome;
+    this.timeoutMs = timeoutMs; this.retryMs = retryMs; this.spawnProcess = spawnProcess;
+    this.readOnlyFallback = readOnlyFallback; this.connecting = null; this.closed = false;
+    this.retryAfter = 0; this.owned = new Map(); this.locks = new Set(); this.uncertain = new Set(); this.queueUncertain = new Set();
+    this.live = new Map(); this.revision = new Map(); this.rolloutCache = new Map(); this.queueProcesses = new Set();
+  }
+  async allowed(cwd) {
+    if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return false;
+    try { const canonical = await realpath(cwd); return this.roots.includes(canonical) && (await stat(canonical)).isDirectory(); }
+    catch { return false; }
+  }
+  async canonical(cwd) {
+    if (!await this.allowed(cwd)) throw new Error('该会话的项目目录未授权，或目录已经变化');
+    return realpath(cwd);
+  }
+  onNotification(method, data) {
+    const id = data.threadId || data.thread?.id;
+    if (!id) return;
+    this.revision.set(id, (this.revision.get(id) || 0) + 1);
+    const at = Date.now();
+    if (method === 'thread/status/changed') this.live.set(id, { status: data.status, at });
+    if (method === 'turn/started') this.live.set(id, { status: { type: 'active' }, turnId: data.turn?.id, at });
+    if (method === 'turn/completed') this.live.set(id, { status: { type: 'idle' }, at });
+  }
+  async ensure() {
+    if (this.closed) throw new Error('Codex 服务已关闭');
+    if (this.injected) return;
+    if (this.rpc && !this.rpc.dead) return;
+    if (this.connecting) return this.connecting;
+    if (Date.now() < this.retryAfter) return;
+    this.connecting = this.connect();
+    try { await this.connecting; } finally { this.connecting = null; }
+  }
+  async connect() {
+    for (const mode of ['proxy', 'managed']) {
+      let rpc;
+      try {
+        const args = mode === 'proxy' ? ['app-server', 'proxy', ...(this.socketPath ? ['--sock', this.socketPath] : [])] :
+          ['app-server', '--stdio', '-c', 'approval_policy="never"', '-c', 'approvals_reviewer="user"', '-c', 'sandbox_mode="workspace-write"'];
+        const child = this.spawnProcess(this.executable, args, { cwd: this.roots[0] || homedir(), env: process.env, stdio: ['pipe', 'pipe', 'pipe'], shell: false });
+        rpc = new Rpc(child, Math.min(this.timeoutMs, 10_000), (m, d) => this.onNotification(m, d), () => {
+          if (this.rpc !== rpc) return;
+          // Never infer completion or automatically resend a mutation after disconnect.
+          for (const id of this.owned.keys()) this.uncertain.add(id);
+          this.live.clear(); this.rpc = null; this.mode = 'disconnected'; this.retryAfter = 0;
+        });
+        await rpc.request('initialize', { clientInfo: { name: 'jarvis_control_center', title: '贾维斯', version: '0.1.0' }, capabilities: { experimentalApi: true } });
+        rpc.timeoutMs = this.timeoutMs; rpc.write({ method: 'initialized' });
+        if (this.closed) { rpc.close(); throw new Error('Codex 服务已关闭'); }
+        this.rpc = rpc; this.mode = mode; return;
+      } catch { rpc?.close(); if (this.closed) throw new Error('Codex 服务已关闭'); }
+    }
+    this.mode = 'readonly-history'; this.retryAfter = Date.now() + this.retryMs;
+    if (!this.readOnlyFallback) throw new Error('无法连接 Codex：请确认已安装 CLI、完成登录，并允许本机用户访问 Codex 数据目录');
+  }
+  async request(method, params) {
+    await this.ensure();
+    if (!this.rpc) throw new Error('当前只有只读历史，尚未连接实际 Codex 进程，不能控制或继续任务');
+    return this.rpc.request(method, params);
+  }
+  normalize(thread, turns = []) {
+    const status = statusOf(thread), own = this.owned.has(thread.id), live = this.mode === 'proxy' || own;
+    const active = turns.filter(t => t.status === 'inProgress' && !t.completedAt);
+    const turnId = status === 'active' && active.length === 1 ? active[0].id : undefined;
+    return { id: thread.id, cwd: thread.cwd, title: textOf(thread.name) || textOf(thread.title) || textOf(thread.preview).slice(0, 160) || '未命名任务',
+      status, updatedAt: Number(thread.updatedAt || 0) * 1000, ...(turnId ? { turnId } : {}),
+      canSteer: !!(live && turnId && !this.uncertain.has(thread.id) && thread.canAcceptDirectInput !== false),
+      canSend: !!(live && status === 'idle' && !this.uncertain.has(thread.id) && thread.canAcceptDirectInput !== false) };
+  }
+  async statusOnly(options) { return otherProjects(this.codexHome,this.roots,options); }
+  async observation(row, turns, events) {
+    const turn=turns.get(row.id);
+    if(!turn&&!events)events=(await this.rollout(row,false)).events;
+    return observed(row,turn,events);
+  }
+  observable(thread) {
+    return ['notLoaded','unknown'].includes(thread.status) ||
+      (thread.status==='idle' && !this.owned.has(thread.id));
+  }
+  applyObservation(thread,info) {
+    // A different desktop runtime may own this turn, even when the local
+    // proxy reports idle. Inference can disable controls, never enable them.
+    if(thread.canSend && info.status!=='active')return;
+    Object.assign(thread,info);
+  }
+  async list() {
+    if (!this.roots.length) return { mode: 'no-projects', threads: [] };
+    await this.ensure();
+    if (!this.rpc) return { mode: this.mode, threads: await this.historyList() };
+    const threads = [], seen = new Set(), cursors = new Set(), allowed = new Map(); let cursor;
+    do {
+      const page = await this.request('thread/list', { cwd: this.roots, limit: 100, cursor, sortKey: 'updated_at', sortDirection: 'desc', archived: false, useStateDbOnly: true });
+      for (const t of page.data || []) {
+        if (seen.has(t.id) || !rootThread(t)) continue;
+        if(!allowed.has(t.cwd))allowed.set(t.cwd,await this.allowed(t.cwd));
+        if(!allowed.get(t.cwd))continue;
+        seen.add(t.id);
+        const item=this.normalize(t);
+        // Notifications bridge projection lag, but must not pin a thread
+        // active indefinitely if the completion notification was missed.
+        const current=this.live.get(t.id);
+        if(current?.status?.type==='active' && current.at>=Date.now()-10_000 && (this.owned.has(t.id)||this.mode==='proxy')){
+          item.status='active';item.canSend=false;
+        }
+        threads.push(item);
+      }
+      cursor = page.nextCursor;
+      if (cursor && cursors.has(cursor)) throw new Error('Codex 会话分页没有前进');
+      if(cursor)cursors.add(cursor);
+    } while (cursor);
+    // The desktop runtime can own a live turn which this RPC instance has
+    // never loaded. Read its projection without attaching or resuming it.
+    try {
+      const indexed=await this.historyRows(),rows=indexed.filter(rootThread);
+      const children=new Set(indexed.filter(r=>!rootThread(r)).map(r=>r.id));
+      for(let i=threads.length-1;i>=0;i--)if(children.has(threads[i].id))threads.splice(i,1);
+      const turns=await latestTurns(this.codexHome,rows);
+      const byId=new Map(threads.map(t=>[t.id,t]));
+      for(const row of rows){
+        const t=byId.get(row.id);
+        if(t&&(!this.observable(t)||t.cwd!==row.cwd))continue;
+        if(!this.roots.includes(row.cwd))continue;
+        if(!t&&!turns.has(row.id)&&Date.now()-Number(row.updated_at_ms||row.updated_at*1000)>freshMs)continue;
+        const info=await this.observation(row,turns);
+        if(t)this.applyObservation(t,info);
+        else if(info.status==='active'&&await this.allowed(row.cwd))threads.push(await this.historyThread(row,info));
+      }
+    }catch{/* Keep the live RPC data when no local index is available. */}
+    // A list omits turns; only a fresh read can enable same-turn controls.
+    return { mode: this.mode, threads };
+  }
+  async rawRead(id) {
+    this.validateId(id);
+    const { thread } = await this.request('thread/read', { threadId: id, includeTurns: false });
+    if (!thread || thread.id !== id) throw new Error('Codex 返回了不匹配的会话');
+    await this.canonical(thread.cwd);
+    const turns = []; let cursor; let pages = 0;
+    do {
+      const page = await this.request('thread/turns/list', { threadId: id, itemsView: 'full', sortDirection: 'desc', limit: 100, cursor });
+      turns.push(...(page.data || []));
+      if (cursor && cursor === page.nextCursor) throw new Error('Codex 历史分页没有前进');
+      cursor = page.nextCursor; pages++;
+    } while (cursor && pages < 10);
+    // Recheck metadata AFTER loading history: a persisted interrupted turn is not proof of idleness.
+    const latest = await this.request('thread/read', { threadId: id, includeTurns: false });
+    if (latest.thread?.id !== id || await this.canonical(latest.thread?.cwd) !== await this.canonical(thread.cwd)) throw new Error('读取期间会话目录发生变化');
+    return { thread: latest.thread, turns, truncated: !!cursor };
+  }
+  async read(id) {
+    this.validateId(id); await this.ensure();
+    if (!this.rpc) return this.historyRead(id);
+    const { thread, turns, truncated } = await this.rawRead(id);
+    const items = [];
+    for (const turn of [...turns].reverse()) {
+      for (const item of turn.items || []) { const p = publicItem(item, `${turn.id}:${items.length}`); if (p) items.push(p); }
+      if (turn.error) items.push({ id: `${turn.id}:error`, type: 'error', text: textOf(turn.error.message) || '该轮任务失败' });
+    }
+    if (truncated) items.unshift({ id: 'history-limit', type: 'plan', text: '只展示最近 1,000 轮历史。' });
+    const normalized = this.normalize(thread, turns);
+    if (this.observable(normalized)) {
+      try {
+        const row = (await this.historyRows(id))[0];
+        if (row && row.cwd===normalized.cwd && await this.allowed(row.cwd)) {
+          const turns=await latestTurns(this.codexHome,[row]);
+          this.applyObservation(normalized,await this.observation(row,turns));
+        }
+      } catch { /* No inference is preferable to inventing an execution status. */ }
+    }
+    return { thread: normalized, items };
+  }
+  validateId(id) { if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('会话 ID 无效'); }
+  policy(cwd) { return { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true }; }
+  localEnvironments(cwd) { return [{ environmentId: 'local', cwd, runtimeWorkspaceRoots: [cwd] }]; }
+  startParams(cwd) {
+    return { cwd, sandbox: 'workspace-write', approvalPolicy: 'never', approvalsReviewer: 'user', runtimeWorkspaceRoots: [cwd],
+      config: { sandbox_workspace_write: { writable_roots: [cwd], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true } } };
+  }
+  async verifyPolicy(result, cwd) {
+    if (await this.canonical(result.thread?.cwd) !== cwd || await this.canonical(result.cwd) !== cwd) throw new Error('Codex 恢复后的项目目录不匹配，已拒绝发送');
+    const p = result.sandbox;
+    if (result.approvalPolicy !== 'never' || result.approvalsReviewer !== 'user' || p?.type !== 'workspaceWrite' || p.networkAccess !== false ||
+      p.excludeSlashTmp !== true || p.excludeTmpdirEnvVar !== true || !Array.isArray(p.writableRoots) || p.writableRoots.some(r => r !== cwd)) {
+      throw new Error('Codex 未接受受限工作区权限，已拒绝发送');
+    }
+    if (result.runtimeWorkspaceRoots?.some(r => r !== cwd)) throw new Error('Codex 返回了额外的工作区权限，已拒绝发送');
+    const environments = result.thread?.environments;
+    if (!Array.isArray(environments) || environments.length !== 1 || environments[0].environmentId !== 'local' ||
+      await this.canonical(environments[0].cwd) !== cwd || !Array.isArray(environments[0].runtimeWorkspaceRoots) ||
+      environments[0].runtimeWorkspaceRoots.length !== 1 || environments[0].runtimeWorkspaceRoots[0] !== cwd) {
+      throw new Error('Codex 未确认受限的本地工作环境，已拒绝发送');
+    }
+  }
+  async withLock(id, action) {
+    if (this.locks.has(id)) throw new Error('该会话正在提交操作，请勿重复发送');
+    this.locks.add(id); try { return await action(); } finally { this.locks.delete(id); }
+  }
+  async send({ id, cwd, text, expectedTurnId } = {}) {
+    if (typeof text !== 'string' || !text.trim() || text.length > 32_000) throw new Error('请输入不超过 32,000 字符的任务');
+    if (id) this.validateId(id);
+    return this.withLock(id || 'new-task', async () => {
+      await this.ensure();
+      if (!this.rpc) throw new Error('当前只有只读历史，未连接实际 Codex 进程，不能下达任务');
+      if (!id) {
+        if (expectedTurnId) throw new Error('新任务不能指定旧轮次');
+        cwd = await this.canonical(cwd);
+        const result = await this.request('thread/start', { ...this.startParams(cwd), environments: this.localEnvironments(cwd) });
+        await this.verifyPolicy(result, cwd);
+        id = result.thread.id; this.validateId(id); this.owned.set(id, cwd);
+      } else {
+        const state = await this.read(id);
+        const actualCwd = await this.canonical(state.thread.cwd);
+        if (cwd && await this.canonical(cwd) !== actualCwd) throw new Error('不能把已有任务切换到其他项目');
+        cwd = actualCwd;
+        if (state.thread.status === 'active') {
+          if (!state.thread.canSteer || !expectedTurnId || expectedTurnId !== state.thread.turnId) throw new Error('无法确认当前活跃轮次；请刷新后再补充，外部未知运行不可控制');
+          const result = await this.request('turn/steer', { threadId: id, expectedTurnId, input: input(text), clientUserMessageId: randomUUID() });
+          if (result.turnId !== expectedTurnId) throw new Error('Codex 未确认原轮次接收补充，请刷新检查');
+          return { id, turnId: result.turnId };
+        }
+        if (expectedTurnId) throw new Error('指定轮次已经结束，未自动创建新轮次');
+        if (!state.thread.canSend) throw new Error('无法确认该会话在当前运行实例中空闲；仅可查看历史，不能另开实例恢复');
+        const resumed = await this.request('thread/resume', { threadId: id, ...this.startParams(cwd), excludeTurns: true });
+        await this.verifyPolicy(resumed, cwd);
+        if (statusOf(resumed.thread) !== 'idle') throw new Error('会话已开始其他任务，已取消追加');
+      }
+      // turn/start has no expected-idle CAS in the current protocol. Recheck directly
+      // before start, serialize our callers, and never fallback from steer to start.
+      const { thread: latest } = await this.request('thread/read', { threadId: id, includeTurns: false });
+      if (latest?.id !== id || await this.canonical(latest.cwd) !== cwd || statusOf(latest) !== 'idle') throw new Error('提交前会话状态发生变化，请刷新后重试');
+      let result;
+      try {
+        result = await this.request('turn/start', { threadId: id, cwd, input: input(text), clientUserMessageId: randomUUID(),
+          approvalPolicy: 'never', approvalsReviewer: 'user', runtimeWorkspaceRoots: [cwd], sandboxPolicy: this.policy(cwd), environments: this.localEnvironments(cwd) });
+      } catch (error) { this.uncertain.add(id); throw error; }
+      if (!result?.turn?.id) { this.uncertain.add(id); throw new Error('Codex 未返回执行轮次，请刷新检查，勿重复发送'); }
+      this.owned.set(id, cwd);
+      return { id, turnId: result.turn.id };
+    });
+  }
+  async interrupt({ id, expectedTurnId } = {}) {
+    this.validateId(id);
+    return this.withLock(id, async () => {
+      const { thread } = await this.read(id);
+      if (!expectedTurnId || !thread.canSteer || thread.turnId !== expectedTurnId) throw new Error('当前轮次不匹配或无法连接原运行实例，已拒绝停止');
+      await this.request('turn/interrupt', { threadId: id, turnId: expectedTurnId });
+      return { id, turnId: expectedTurnId };
+    });
+  }
+  /** Queue ONLY. Does not resume, launch a task, or claim a message was executed.
+   * The original Codex owner consumes this queue and retains its existing permissions. */
+  async queue({ id, text } = {}) {
+    if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('排队必须使用原会话完整 UUID，不能使用名称');
+    if (typeof text !== 'string' || !text.trim() || text.length > 32_000) throw new Error('请输入不超过 32,000 字符的留言');
+    return this.withLock(id, async () => {
+      if (this.queueUncertain.has(id)) throw new Error('上次排队结果不确定，请先在原 Codex 检查队列，勿重复提交');
+      await this.ensure();
+      const inspect = async () => {
+        if (this.rpc) {
+          const { thread } = await this.request('thread/read', { threadId: id, includeTurns: false });
+          if (thread?.id !== id) throw new Error('Codex 返回了不匹配的会话');
+          return { id: thread.id, cwd: await this.canonical(thread.cwd) };
+        }
+        const row = (await this.historyRows(id))[0];
+        if (row?.id !== id) throw new Error('原会话不存在或已归档');
+        return { id: row.id, cwd: await this.canonical(row.cwd) };
+      };
+      const before = await inspect(), after = await inspect();
+      if (before.id !== after.id || before.cwd !== after.cwd) throw new Error('会话目录发生变化，已取消排队');
+      await new Promise((resolve, reject) => {
+        let child, done = false;
+        const finish = (error) => {
+          if (done) return; done = true; clearTimeout(timer);
+          if (child) this.queueProcesses.delete(child);
+          if (error) { this.queueUncertain.add(id); reject(error); } else resolve();
+        };
+        const timer = setTimeout(() => { child?.kill(); finish(new Error('排队超时，是否已写入不确定；请检查原 Codex 队列')); }, this.timeoutMs);
+        try {
+          child = this.spawnProcess(this.executable, ['queue', '--thread', id, '--message', text],
+            { cwd: after.cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+          this.queueProcesses.add(child);
+          child.stdout?.on('data', () => {}); child.stderr?.on('data', () => {});
+          child.on('error', () => finish(new Error('无法运行 Codex 排队命令')));
+          child.on('close', code => finish(code === 0 ? null : new Error('Codex 排队失败，请检查原会话状态后重试')));
+        } catch { finish(new Error('无法启动 Codex 排队命令')); }
+      });
+      return { id, queued: true };
+    });
+  }
+  async database() {
+    try {
+      const { DatabaseSync } = await import('node:sqlite');
+      return new DatabaseSync(path.join(this.codexHome, 'state_5.sqlite'), { readOnly: true, timeout: 150 });
+    } catch { throw new Error('Codex 未连接，且无法读取本机历史索引；请检查 CLI 登录和目录权限'); }
+  }
+  async historyRows(id) {
+    const db = await this.database();
+    try {
+      return indexedThreads(db,{roots:this.roots,id});
+    } finally { db.close(); }
+  }
+  async historyThread(row, events = {}) {
+    return { id: row.id, cwd: row.cwd, title: row.name || row.title || row.preview || '未命名任务', status: 'unknown',
+      updatedAt: row.updated_at_ms || row.updated_at * 1000, canSteer: false, canSend: false, readOnly: true, inferred: true, ...events };
+  }
+  async historyList() {
+    const result = [],allowed = new Map();
+    const rows=(await this.historyRows()).filter(rootThread), turns=await latestTurns(this.codexHome,rows);
+    for (const row of rows) {
+      if(!allowed.has(row.cwd))allowed.set(row.cwd,await this.allowed(row.cwd));
+      if(!allowed.get(row.cwd))continue;
+      result.push(await this.historyThread(row, await this.observation(row,turns)));
+    }
+    return result;
+  }
+  async historyRead(id) {
+    const row = (await this.historyRows(id))[0];
+    if (!row || !await this.allowed(row.cwd)) throw new Error('该会话不存在或不属于授权项目');
+    const { items, events, unavailable } = await this.rollout(row, true);
+    if (unavailable) items.push({ id: 'history-unavailable', type: 'error', text: '历史日志暂不可读；未尝试恢复或启动该任务。' });
+    const turns=await latestTurns(this.codexHome,[row]);
+    return { thread: await this.historyThread(row, await this.observation(row,turns,events)), items };
+  }
+  async rollout(row, includeItems) {
+    const items = [], events = {}, seen = new Set(); let stream, eventTurn;
+    try {
+      const root = await realpath(path.join(this.codexHome, 'sessions'));
+      const file = await realpath(row.rollout_path);
+      if (!within(root, file) || !file.endsWith('.jsonl')) return { items, events, unavailable: true };
+      const metadata = await stat(file);
+      if (includeItems && metadata.size > 64 * 1024 * 1024) return { items, events, unavailable: true };
+      const fingerprint = `${metadata.ino}:${metadata.size}:${metadata.mtimeMs}`;
+      const cached = this.rolloutCache.get(file);
+      if (cached?.fingerprint === fingerprint) {
+        if (!includeItems) return {items,events:{...cached.value.events}};
+        if (cached.full) return structuredClone(cached.value);
+      }
+      stream = createReadStream(file, { encoding: 'utf8', start: includeItems?0:Math.max(0,metadata.size-384*1024) });
+      const lines = createInterface({ input: stream, crlfDelay: Infinity }); let lineNo = 0;
+      for await (const line of lines) {
+        lineNo++; let entry;
+        try { entry = JSON.parse(line); } catch { continue; }
+        if (entry.type === 'response_item' && includeItems && entry.payload?.type === 'message' && entry.payload.role === 'user') {
+          const item = publicItem({ type: 'userMessage', content: entry.payload.content }, `log:${lineNo}`);
+          if (item) items.push(item);
+          continue;
+        }
+        if (entry.type !== 'event_msg') continue;
+        const e = entry.payload || {};
+        const lastEvent = { task_started: 'started', task_complete: 'completed', turn_aborted: 'aborted' }[e.type];
+        if (lastEvent) {
+          events.lastEvent = lastEvent; events.lastEventAt = Date.parse(entry.timestamp) || null;
+          eventTurn = lastEvent === 'started' && events.lastEventAt ? e.turn_id : null;
+          delete events.observedAt;
+        } else if (eventTurn && e.turn_id === eventTurn && ['item_started','item_completed','exec_command_end','agent_message','token_count'].includes(e.type)) {
+          const at = Date.parse(entry.timestamp);
+          if (Number.isFinite(at) && at >= events.lastEventAt && at < Date.now()+5000) events.observedAt = Math.max(events.observedAt||0,at);
+        }
+        if (!includeItems) continue;
+        let item;
+        if (e.type === 'item_completed') item = publicItem(e.item, `log:${lineNo}`);
+        else if (e.type === 'user_message') item = { id: `log:${lineNo}`, type: 'user', text: textOf(e.message).slice(0, 100_000) };
+        // Other raw response_item (including all assistant/reasoning content) is never rendered.
+        if (item && !seen.has(item.id)) { seen.add(item.id); items.push(item); if (items.length > 2000) items.shift(); }
+      }
+      const value = { items, events };
+      if (this.rolloutCache.size >= 1000) this.rolloutCache.delete(this.rolloutCache.keys().next().value);
+      this.rolloutCache.set(file, { fingerprint, full: includeItems, value: structuredClone(value) });
+      return value;
+    } catch { return { items, events, unavailable: true }; }
+    finally { stream?.destroy(); }
+  }
+  close() { this.closed = true; this.rpc?.close?.(); this.rpc = null; for (const child of this.queueProcesses) child.kill(); this.queueProcesses.clear(); this.live.clear(); this.rolloutCache.clear(); this.mode = 'closed'; }
+}
