@@ -44,7 +44,8 @@ function store(action,value){
 }
 async function request(path,data={},auth=false){
   const upload=data instanceof File
-  const resp=await fetch(basePath+'api/'+path,{method:'POST',credentials:'omit',redirect:'error',headers:{'X-Jarvis':'1','Content-Type':upload?'application/octet-stream':'application/json',...(auth?{Authorization:'Bearer '+token}:{})},body:upload?data:JSON.stringify(data),signal:AbortSignal.timeout(['me','challenge','login'].includes(path)?10000:60000)})
+  const pad=path==='answer'&&data?.mode==='pad'
+  const resp=await fetch(basePath+'api/'+path,{method:'POST',credentials:'omit',redirect:'error',keepalive:pad&&data.op==='respond'&&data.status==='opened',headers:{'X-Jarvis':'1','Content-Type':upload?'application/octet-stream':'application/json',...(auth?{Authorization:'Bearer '+token}:{})},body:upload?data:JSON.stringify(data),signal:AbortSignal.timeout(pad||['me','challenge','login'].includes(path)?10000:60000)})
   if(resp.ok&&path==='download')return resp.blob()
   const out=await resp.json().catch(()=>{throw Object.assign(Error(resp.status===429?'请求过于频繁，请稍候重试。':'暂时无法连接 Mac mini，请检查连接。'),{status:resp.status})})
   if(!resp.ok)throw Object.assign(Error(out.error),{status:resp.status})

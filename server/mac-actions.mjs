@@ -28,7 +28,7 @@ const applications = [
   ['系统设置', 'com.apple.systempreferences', ['系统设置', '系统偏好设置']],
 ].map(([name, bundle, aliases]) => Object.freeze({ name, bundle, aliases: Object.freeze(aliases) }));
 const aliases = new Map(applications.flatMap(app => app.aliases.map(alias => [alias, app])));
-const place = '(?:(?:我(?:的)?|家里(?:的)?|这台)?(?:macmini|macbookpro|macbook|mac|苹果电脑|电脑|本机))';
+const place = '(?:(?:我(?:的)?|家里(?:的)?|这台)?(?:macmini|mac|苹果电脑|电脑))';
 const location = new RegExp(`^(?:在${place}(?:上|里)?|${place}(?:(?:上|里)的?|的))`);
 
 function parseApp(text) {
@@ -118,7 +118,7 @@ function parse(text) {
   if (typeof text !== 'string' || text.length > 4000 || /[\p{Cf}\x00-\x08\x0b-\x1f\x7f]/u.test(text)) return null;
   let raw = text.trim().replace(/^(?:贾维斯|jarvis)[,，:：]?\s*/i,'')
     .replace(/^(?:请帮我|请帮忙|请|帮我|帮忙|麻烦你帮我|麻烦帮我|麻烦你|麻烦|劳驾)\s*/,'')
-    .replace(/^(?:在\s*)?(?:我(?:的)?|家里(?:的)?)?\s*(?:Mac\s*(?:mini|book\s*pro|book)?|苹果电脑|电脑|本机)\s*(?:上|里)(?:的)?\s*/i,'');
+    .replace(/^(?:在\s*)?(?:我(?:的)?|家里(?:的)?)?\s*(?:Mac\s*(?:mini)?|苹果电脑|电脑)\s*(?:上|里)(?:的)?\s*/i,'');
   const note = raw.match(/^(?:(?:新建|添加|记)(?:一条|一个)?备忘录|(?:在)?备忘录(?:里|中)?(?:新建|添加|记下|记录)(?:一条)?)(?:\s*[：:]\s*|\s*内容(?:是|为)\s*)([\s\S]+)$/);
   if (note) {
     const content = note[1].trim();

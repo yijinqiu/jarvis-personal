@@ -62,6 +62,7 @@
       <button class="sq" id="refresh" aria-label="刷新"><i data-icon="refresh"></i></button>
     </header>
     <div id="offline" hidden>已离线，正在重新连接。以下为断开前的内容。</div>
+    <section id="padInbox" aria-label="发给这台 iPad 的操作" aria-live="polite" hidden></section>
     <section class="page scroll" id="home" aria-label="控制中心" hidden>
       <div class="deck">
         <section id="quick" aria-label="临时对话">
@@ -82,10 +83,17 @@
             </div>
             <div id="quickMessages" role="log" aria-live="polite"></div>
           </div>
-          <div class="quickPresets">
+          <div id="chatTargets" role="group" aria-label="对话控制目标">
+            <button type="button" data-target="auto" aria-pressed="true"><i data-icon="box"></i>自动</button>
+            <button type="button" data-target="mac" aria-pressed="false"><i data-icon="display"></i>Mac mini</button>
+            <button type="button" data-target="pad" aria-pressed="false"><i class="padGlyph" aria-hidden="true"></i>iPad</button>
+          </div>
+          <div id="targetHint" role="status" hidden></div>
+          <div id="targetOptions" class="quickPresets" hidden></div>
+          <div class="quickPresets" id="chatPresets">
             <button type="button" data-ask="哪些灯还开着？"><i data-icon="bulb"></i>查灯光</button>
             <button type="button" id="macApps"><i data-icon="display"></i>电脑应用</button>
-            <button type="button" id="appLinks"><i data-icon="chip"></i>设备快捷指令</button>
+            <button type="button" id="appLinks"><i data-icon="chip"></i>快捷指令</button>
           </div>
           <form id="quickForm">
             <div id="quickVoice" hidden></div>

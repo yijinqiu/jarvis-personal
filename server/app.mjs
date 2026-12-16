@@ -11,12 +11,13 @@ import {House} from './house.mjs'
 
 import {MacActions} from './mac-actions.mjs'
 import {LanLights} from './lan-lights.mjs'
+import {Pad} from './pad.mjs'
 
 export const relayOrigin='https://relay.example.com'
 export const relayPath='/jarvis/'
 export const relayURL=relayOrigin+relayPath
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.png':'image/png','.webmanifest':'application/manifest+json','.woff2':'font/woff2'}
-const assets=new Set(['index.html','app.css','app.js','pixel.js','voice.js','voice.css','console.css','console.js','approval.js','fonts/pixel.woff2','desktop.js','manifest.webmanifest','sw.js','icon-192.png','icon-512.png','touch.png'])
+const assets=new Set(['index.html','app.css','app.js','pixel.js','voice.js','voice.css','console.css','console.js','approval.js','pad.js','fonts/pixel.woff2','desktop.js','manifest.webmanifest','sw.js','icon-192.png','icon-512.png','touch.png'])
 async function body(req,binary=false,max=(binary?32:7)*1024*1024) {
   const chunks=[]
   let total=0
@@ -34,6 +35,7 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
   macActions=new MacActions(),lan=new LanLights(state),tunnel,relayOnly=false,
   assistant=new Assistant(),speech=new Speech(),house=new House(state)}) {
   const access=new Access(state)
+  const pad=new Pad({readDevice:(id,local)=>access.device(id,local)})
   // Real installations use device approvals on both routes. The legacy PIN
   // harness has no network adapter, so it cannot start a Tailscale service.
   const tailnet=!relayOnly&&typeof network==='function'
@@ -93,6 +95,7 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
     if(!relay.listening)return
     relay.close();relay.closeAllConnections()
     access.clearApprovals(relayOrigin)
+    pad.clearOrigin(relayOrigin)
     if(desktop.client?.entry===relayOrigin)desktop.disconnect(desktop.client.device)
     for(const [token,session] of access.sessions)if(session.origin===relayOrigin)access.sessions.delete(token)
     for(const [key,ticket] of access.tickets)if(ticket.origin===relayOrigin)access.tickets.delete(key)
@@ -143,24 +146,26 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
         const b=upload?Object.fromEntries(url.searchParams):input
         if(route==='/api/me')return json({admin:local,name:device.name,id:device.id,origin:local?origin:base,
           projects:projects.filter(p=>local||manager||roots.includes(p.cwd)),roots,desktop:desktop.status,
-          portal:{version:5,manager,relayOnly,tailnet,lan: native ? lan.setup():{configured:lan.setup().configured},monitor:access.state.monitor===true,canApprove:access.canApprove(device),publicRelay,
+          portal:{version:5,pad:true,manager,relayOnly,tailnet,lan: native ? lan.setup():{configured:lan.setup().configured},monitor:access.state.monitor===true,canApprove:access.canApprove(device),publicRelay,
             ...(local?{relay:relayInfo()}:{}),speech:speech.available,house:local?house.setup():{configured:house.setup().configured}},
           pinSet:local&&!!access.state.pin,
           pairUntil:local&&access.pair?.attempts>0?access.pair.expires:0,
           devices:local||manager?access.state.devices.filter(d=>local||!d.admin).map(({id,name,at,admin,approver,manager,origin})=>({id,name,at,admin,approver,manager,origin,online:Date.now()-(seen.get(id)||0)<20000})):[]})
         if(route==='/api/review-access')return json(access.reviewApproval(b.code,device))
         if(route==='/api/decide-access')return json(access.decideApproval(b,device))
-        if(route==='/api/logout'){desktop.disconnect(device.id);access.revoke(device.id);return json({})}
+        if(route==='/api/logout'){desktop.disconnect(device.id);pad.remove(device.id);access.revoke(device.id);return json({})}
         if(route==='/api/desktop')return json(access.ticket(device.id,base))
         if(route==='/api/speech')return json(await speech.recognize(input))
         if(route==='/api/answer'){
-          if(b.mode==='chat'){
+          if(b.mode==='pad')return json(pad.handle(b,{id:device.id,local,origin:base}))
+          if(b.mode==='chat'||b.mode==='mac'){
             const action=macActions.propose(b.text,device.id)
             if(action){
               if(!local&&(!desktop.status.available||!desktop.status.enabled||!desktop.status.inputEnabled))
                 fail('Mac 已停用远程操作，请在本机打开远程查看和键鼠控制。',403)
               return json({text:action.label+'？请在 60 秒内确认。',action,mac:true})
             }
+            if(b.mode==='mac')return json({mac:true,text:'请用明确的软件操作，例如「打开微信」「暂停音乐」「音量调到 50%」「用 Safari 搜索 上海天气」或「新建备忘录：明天下午三点开会」。每次操作仍需确认。'})
             const light=await lan.query(b.text,device.id)
             if(light)return json({...light,lan:true})
             const result=await house.query(b.text,device.id)
@@ -192,7 +197,7 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
           if(manager&&route==='/api/manage-devices'&&b.id!==device.id){
             const target=access.device(b.id,false)
             if(!target||target.manager)fail('请在 Mac 主窗口操作。',403)
-            desktop.disconnect(b.id);assistant.cancel(b.id);access.revoke(b.id);return json({})
+            desktop.disconnect(b.id);assistant.cancel(b.id);pad.remove(b.id);access.revoke(b.id);return json({})
           }
           if(manager&&route==='/api/manage-projects'||local&&route==='/api/projects'){
             if(!Array.isArray(b.roots)||!b.roots.every(r=>projects.some(p=>p.cwd===r)))fail('未登记的项目')
@@ -239,7 +244,7 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
             return json({expires:access.issue(false),matrix:qr.modules})
           }
           if(route==='/api/revoke'&&b.id!==device.id){
-            desktop.disconnect(b.id);assistant.cancel(b.id);access.revoke(b.id);return json({})
+            desktop.disconnect(b.id);assistant.cancel(b.id);pad.remove(b.id);access.revoke(b.id);return json({})
           }
 
         }
@@ -289,11 +294,12 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
     setOrigin(next){
       if(origin&&origin!==next){
         access.clearApprovals(origin)
+        pad.clearOrigin(origin)
         for(const map of [access.pending,access.sessions,access.tickets])
           for(const [key,item] of map)if(item.origin===origin)map.delete(key)
         if(desktop.client?.entry===origin)desktop.disconnect(desktop.client.device)
       }
       origin=next;access.pair=null
     },
-    close(){closeRelay();assistant.close();speech.close();codex.close();desktop.close()}}
+    close(){closeRelay();pad.close();assistant.close();speech.close();codex.close();desktop.close()}}
 }

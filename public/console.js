@@ -6,6 +6,7 @@ export const catalog=[
 ]
 
 import {bindVoice,compactDraft} from './voice.js'
+import {padControls} from './pad.js'
 
 // Keep these links within the iOS shell's PrivateOrigin.applicationURL allowlist.
 // The other apps use Shortcuts set up by the owner, never a supplied URL or input.
@@ -42,7 +43,62 @@ function mapReply(text){
     map:{url,label:route?'在地图中规划路线':'在地图中搜索'}}
 }
 
-export function deviceReply(text,{platform,shortcuts=[],lightsConfigured=false}){
+// Match an address only at the start. Preserve the rest verbatim: a Safari
+// search, a note, or a place name may itself mention another device.
+const requestPrefix=/^(?:(?:贾维斯|jarvis)[,，:：]? *)?(?:(?:麻烦你帮我|请帮我|请帮忙|帮我|帮忙|麻烦你|请) *)?/i
+function address(text){
+  const raw=text.trim().replace(requestPrefix,'')
+  const head=raw.match(/^(?:(让|在|控制|用|打开|启动|执行|运行) *)?(?:(?:我的|家里的?|我家的?|这台) *)?(mac *book(?: *(?:pro|air))?|mac(?: *mini)?|苹果电脑|电脑|i?pad|平板(?:电脑)?|iphone|手机|本机|本设备|当前设备)(?![a-z0-9]) *(?:(?:上(?!一首|调)|里|中) *的?|的)? *[,，:：]? */i)
+  if(!head)return null
+  const name=plain(head[2])
+  const target=/^(?:ipad|pad|平板)/.test(name)?'pad':/^(?:iphone|手机)/.test(name)?'phone':
+    name.startsWith('macbook')?'book':/^(?:本机|本设备|当前设备)$/.test(name)?'here':'mac'
+  const before=/^(?:打开|启动|执行|运行)$/.test(head[1])?head[1]:''
+  const body=raw.slice(head[0].length).replace(requestPrefix,'')
+  return body?{target,command:before+body,lead:head[1]}:null
+}
+function isCommand({command,lead}){
+  const line=plain(command)
+  // Payloads may contain questions, URLs with '?', and multiline note text.
+  if(/^(?:(?:在|用|使用)?(?:safari(?:浏览器)?|苹果浏览器)(?:里|中)?(?:打开|访问|搜)|(?:新建|添加|记)(?:一条|一个)?备忘录(?:[:：]|内容)|(?:在)?备忘录(?:里|中)?(?:新建|添加|记下|记录)(?:一条)?[:：])/.test(line))return true
+  if(/[?？]|怎么|如何|为什么|能否|是否|可不可以|可以吗|吗$|呢$|什么|需要|多少钱|哪个|不要|别打开|不能|无法|是不是|会不会|能不能|好不好|有什么|有没有|哪里|哪种/.test(line))return false
+  if(/^(?:把|将)?.+(?:打开|启动)(?:一下|吧|谢谢|就好|就行)?$/.test(line))return true
+  return /^(?:打开|启动|运行|执行|新建|添加|播放|继续播放|恢复播放|暂停|上一首|下一首|切换?到[上下]一首|(?:把|将)?(?:音乐|苹果音乐|applemusic|quicktime(?:player|播放器)?)(?:播放|暂停|恢复|继续|上|下|切)|(?:取消|关闭|解除|开启)?静音|(?:把|将)?(?:系统)?(?:音量|声音)(?:设置|调|设为|提高|降低|增大|减小|静音)|关闭|关掉|开启|开灯|关灯|导航到|规划路线到|用?(?:apple|苹果)?地图(?:导航到|规划路线到|搜索|查找))/.test(line)||
+    (/^(?:让|控制|在|用)$/.test(lead)&&validText(command))
+}
+export function chatTarget(text,selection='auto',here){
+  const fallback={target:selection,text}
+  const first=address(text)
+  if(!first)return fallback
+  const second=address(first.command)
+  const target=first.target==='here'?here:first.target
+  if(second&&second.target!==first.target&&isCommand(second))
+    return {...fallback,error:'一句指令中指定了不同设备，请只选择一台。'}
+  if(!isCommand(first))return fallback
+  if(first.target==='book')return {...fallback,error:'当前仅接入了 Mac mini，无法控制 MacBook。'}
+  if(!['mac','pad','phone'].includes(target))
+    return {...fallback,error:'这台设备不支持本机指令，请明确指定 Mac mini 或 iPad。'}
+  if(selection!=='auto'&&selection!==target)
+    return {...fallback,error:'所选设备与指令中指定的设备不同，请切换设备或修改指令。'}
+  if(target==='phone'){
+    // Legacy callers leave resolution of iPhone commands to deviceReply.
+    if(here===undefined)return fallback
+    if(here!=='phone')return {...fallback,error:'这条指令只能在对应的 iPhone 上发送。'}
+  }
+  return {target,text:first.command}
+}
+
+export function padReply(text,shortcuts=[],remote=false){
+  const routed=chatTarget(text,'pad',remote?'other':'pad')
+  if(routed.error)return {text:routed.error}
+  const unsupported={text:'iPad 暂不支持这条指令。可打开微信、米家，使用地图，或运行已在这台 iPad 绑定的口令。'}
+  const device=address(text)
+  if(device&&device.target!=='pad'&&(remote||device.target!=='here'))return unsupported
+  if(remote&&/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text))return unsupported
+  return deviceReply(routed.text,{platform:'iPad',shortcuts,pad:true,remote})||unsupported
+}
+
+export function deviceReply(text,{platform,shortcuts=[],lightsConfigured=false,pad=false,phone=false,remote=false}){
   const line=plain(text)
   const device=line.match(/^(?:在|打开)?(手机|iphone|平板|ipad)(?=上|里|的|打开|运行|执行|启动|新建|导航|用|地图|规划)/)?.[1]
   const target=device&&(['手机','iphone'].includes(device)?'iPhone':'iPad')
@@ -50,13 +106,17 @@ export function deviceReply(text,{platform,shortcuts=[],lightsConfigured=false})
   if(!['iPhone','iPad'].includes(platform))return null
   const local=line.replace(/^(?:在)?(?:手机|iphone|平板|ipad|本机)(?:上|里)?/,'')
     .replace(/^打开(?:手机|iphone|平板|ipad|本机)(?:上|里)?的?/,'打开')
-  const explicit=line!==local
+  const explicit=pad||phone||line!==local
   const command=local.replace(/^(?:运行|执行|启动)快捷指令/,'')
   const template=command==='新建提醒事项'?'新建提醒':command
   const key=sceneKey(command)
-  const exact=shortcuts.filter(x=>[line,local,command,template].includes(plain(x.label)))
-  const matches=exact.length?exact:shortcuts.filter(x=>key&&sceneKey(x.label)===key)
+  // A forwarded request may select only an explicitly bound alias. No
+  // inferred scene name, light synonym, raw shortcut name or setup action.
+  const aliases=remote?[line,local,command]:[line,local,command,template]
+  const exact=shortcuts.filter(x=>validText(x?.label)&&aliases.includes(plain(x.label)))
+  const matches=exact.length||remote?exact:shortcuts.filter(x=>key&&sceneKey(x.label)===key)
   if(matches.length){
+    if(remote&&matches.length>1)return {text:'这条口令匹配了多个快捷指令，请在 iPad 上设置不同的口令。'}
     const choices=matches.filter(x=>shortcutURL(x.name))
     if(!choices.length)return {text:'这个快捷指令名称无效，请移除后重新绑定。'}
     if(choices.length>1)return {text:'匹配到多个快捷指令，请核对名称后选择一项。',choices}
@@ -66,6 +126,7 @@ export function deviceReply(text,{platform,shortcuts=[],lightsConfigured=false})
   if(explicit&&/^打开微信(?:app)?$/.test(local))return {text:'点按在这台 '+platform+' 上打开微信。',mobile:'微信'}
   const map=mapReply(text)
   if(map)return map
+  if(remote)return null
   if(/^(?:运行|执行)(?:米家)?场景.{1,36}$/.test(local)){
     const name=text.trim().replace(/^.*?(?:运行|执行)(?:米家)?场景/,'').replace(/[。！]$/,'').trim()
     if(!shortcutURL(name))return {text:'请使用已保存在「快捷指令」中的场景名称。'}
@@ -77,12 +138,13 @@ export function deviceReply(text,{platform,shortcuts=[],lightsConfigured=false})
   if(deviceTemplates.has(template)||local!==command||(explicit&&/^(?:打开|启动|新建|运行|执行)/.test(local))){
     return {text:'本机还没有绑定这条口令。请先在「快捷指令」App 里创建并试运行，再回来绑定。',bind:validText(template)?template:''}
   }
+  if(phone)return {text:'iPhone 暂不支持这条指令。请先绑定本机快捷指令，或指定 Mac mini 操作。'}
   return null
 }
 
 export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,projectList,show,hostWindow,platform}){
   const log=$('quickMessages'),draft=$('question')
-  let epoch=0,busy=false,history=[],voices=[]
+  let epoch=0,busy=false,history=[],voices=[],selectedTarget='auto',selectionId=0
   const update=message=>{$('quickStatus').textContent=message}
   const normal=()=>update(busy?'THINKING':history.length?'CHAT':account()?.portal?'READY':'LOCAL')
   function resize(){
@@ -103,14 +165,17 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
     $('ask').disabled=value
     $('speak').disabled=value
     for(const b of document.querySelectorAll('[data-ask]'))b.disabled=value
+    for(const b of document.querySelectorAll('#targetOptions [data-command]'))b.disabled=value
   }
   function reset(cancel=false){
     if(cancel&&busy)api('cancel-answer').catch(()=>{})
+    if(cancel){pad.reset();selectTarget('auto')}
     epoch++;history=[];wait(false);log.replaceChildren();draft.value='';resize()
     $('quick').classList.remove('talking')
     voices[0]?.cancel();$('quickVoice').hidden=true
   }
   const apple=['iPhone','iPad'].includes(platform)
+  const here=()=>platform==='iPhone'?'phone':platform==='iPad'?'pad':account()?.admin?'mac':'other'
   const localReply=text=>deviceReply(text,{platform,shortcuts:prefs().shortcuts,
     lightsConfigured:account()?.portal?.lan?.configured||account()?.portal?.house?.configured})
   function mobileLink(name='米家'){
@@ -156,6 +221,56 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
     }
     return link
   }
+  const pad=padControls({$,el,button,api,account,platform,toast,scroll,
+    resolve:text=>padReply(text,prefs().shortcuts,true),
+    linkFor:a=>a.mobile?mobileLink(a.mobile):a.map?mapLink(a.map):shortcutLink(a.shortcut)})
+  function selectTarget(target){
+    selectedTarget=target
+    const seq=++selectionId
+    const hint=$('targetHint'),options=$('targetOptions')
+    for(const b of document.querySelectorAll('#chatTargets [data-target]'))
+      b.setAttribute('aria-pressed',String(b.dataset.target===target))
+    $('chatPresets').hidden=target!=='auto'
+    hint.hidden=options.hidden=target==='auto'
+    hint.replaceChildren();options.replaceChildren()
+    draft.placeholder=account()?.portal?'问贾维斯，或输入指令…':'重启 Mac 上的贾维斯后可问答'
+    if(target==='auto')return
+    function preset(command){
+      const b=button(command,'',()=>submit(command,true))
+      b.dataset.command=command;b.disabled=busy
+      options.append(b)
+    }
+    if(target==='mac'){
+      hint.textContent='在 Mac mini 上执行 · 发送后请核对并确认'
+      draft.placeholder='例如，音量调到 30%'
+      preset('暂停音乐');preset('打开备忘录')
+      options.append(button('更多操作','',()=>$('macApps').click()))
+    }else{
+      draft.placeholder='输入 iPad 口令或已绑定的快捷指令'
+      preset('打开米家');preset('打开微信')
+      if(platform==='iPad'){
+        hint.append(el('span','在这台 iPad 上操作'))
+        options.append(button('快捷指令','',()=>shortcuts()))
+        if(account()?.portal?.pad){
+          const receive=button('','',()=>{pad.toggle();render()})
+          receive.id='padReceive'
+          const render=()=>{
+            receive.setAttribute('aria-pressed',String(pad.receiving()))
+            receive.textContent=pad.receiving()?'接收已开':'接收已关'
+          }
+          render();hint.append(receive)
+        }
+      }else{
+        hint.textContent='正在查找 iPad…'
+        options.append(button('刷新设备','',()=>selectTarget('pad')))
+        pad.list().then(targets=>{
+          if(seq===selectionId)hint.textContent=targets.length?targets.length+' 台 iPad 在线 · 需在平板确认':'请在 iPad 前台打开贾维斯并开启接收'
+        }).catch(e=>{if(seq===selectionId)hint.textContent=e.message})
+      }
+    }
+    scroll()
+  }
+  for(const b of document.querySelectorAll('#chatTargets [data-target]'))b.onclick=()=>selectTarget(b.dataset.target)
   async function submit(text,fromPreset=false,macOnly=false){
     text=text.trim()
     if(!text||busy)return
@@ -166,11 +281,26 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
     const loading=txt('waiting','处理中…')
     wait(true)
     try{
-      const local=macOnly?null:quickReply(text)
+      const route=chatTarget(text,macOnly?'mac':selectedTarget,here())
+      if(route.error){
+        loading.remove();txt('warning',route.error)
+        if(!fromPreset&&!draft.value){draft.value=text;resize()}
+        return
+      }
+      if(route.target==='pad'&&platform!=='iPad'){
+        loading.remove()
+        await pad.propose(route.text,txt('reply','正在查找 iPad…'))
+        return
+      }
+      const local=route.target==='pad'?padReply(route.text,prefs().shortcuts):
+        route.target==='phone'?(deviceReply(route.text,{platform,shortcuts:prefs().shortcuts,phone:true})||
+          {text:'这台 iPhone 暂不支持该操作，请先绑定快捷指令。'}):
+        route.target==='mac'?null:quickReply(text)
       let answer=local
       if(!answer){
         if(!account()?.portal)throw Error('请先在 Mac 上退出并重新打开新版贾维斯。')
-        answer=await api('answer',{text,mode:'chat',history})
+        if(route.target==='mac'&&!account().portal.pad)throw Error('请先将 Mac mini 主程序更新到 0.5.0。')
+        answer=await api('answer',route.target==='mac'?{text:route.text,mode:'mac'}:{text,mode:'chat',history})
         if(answer.house&&account()?.portal?.version<5&&!account().portal.house.configured){
           answer.text='可以在 iPhone 或 iPad 上绑定米家场景。要直接查询兼容灯具的状态，请在 Mac 开启新版贾维斯并添加灯具。'
         }
@@ -297,21 +427,24 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
       const result=await api('speech',audio)
       return result.text
     }:undefined
-    const summarize=async text=>{
+    const summarize=async (text,home)=>{
       const compact=compactDraft(text)
+      if(home){
+        const route=chatTarget(compact,selectedTarget,here())
+        if(route.error||route.target!=='auto')return compact
+      }
       if(localReply(compact))return compact.replace(/[。！]$/,'')
       if(compact.length<=36||!account()?.portal)return compact
       return (await api('answer',{mode:'summary',text})).text
     }
     voices=[['speak','question','quickVoice'],['mic','command','voiceNote'],['remoteMic','remoteDraft','remoteVoice']].map(([id,f,b])=>{
-      return bindVoice({button:$(id),field:$(f),feedback:$(b),transcribe,summarize,notify:toast})
+      return bindVoice({button:$(id),field:$(f),feedback:$(b),transcribe,summarize:text=>summarize(text,id==='speak'),notify:toast})
     })
     $('remoteMic').hidden=false
     $('remoteMic').closest('dialog').onclose=()=>{voices[2]?.cancel();$('remoteVoice').hidden=true;$('remoteDraft').value=''}
     $('appLinks').hidden=!apple
     $('macApps').hidden=!(account()?.portal?.version>=5)
-    const placeholder=account()?.portal?'问贾维斯，或输入指令…':'重启 Mac 上的贾维斯后可问答'
-    draft.placeholder=placeholder
+    pad.start();selectTarget('auto')
     reset()
     $('quickVoice').hidden=true
     $('voiceNote').hidden=true
@@ -320,7 +453,7 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
     for(const v of voices)if(!['idle','review','error'].includes(v.state))v.cancel()
   }
   function close(){
-    stopVoice();reset();expand(false)
+    ++selectionId;pad.stop();stopVoice();reset();expand(false)
     for(const v of voices)v.destroy()
     voices=[]
   }

@@ -307,3 +307,41 @@
 #settings .deviceRow small{overflow-wrap:anywhere}
 #remoteCheck .flag{min-width:0;gap:3px}
 @media(max-width:380px){#remoteCheck .flag{font-size:13px;padding:8px 6px}#remoteCheck .flag b{font-size:12px}}
+
+/* Device selection belongs with the draft, including in expanded chat. */
+#chatTargets{
+  display:grid;grid-template-columns:1fr 1.3fr 1fr;gap:3px;padding:3px;margin:12px 0 0;
+  background:#10132d;border:1px solid #0a0921;box-shadow:0 2px #505785
+}
+#chatTargets button{
+  min-height:38px;min-width:0;padding:0 2px;gap:7px;font:16px/1.2 var(--px);
+  color:#bdc4ec;background:#202546;border:1px solid transparent;box-shadow:none
+}
+#chatTargets button[aria-pressed=true]{
+  color:#a0ffe4;background:#143745;border-color:#62dec4;box-shadow:inset 0 -3px #205662
+}
+#chatTargets i{width:18px;height:18px}
+#chatTargets .padGlyph{width:13px;height:16px;border:2px solid;position:relative}
+.padGlyph:after{content:'';position:absolute;bottom:1px;left:3px;width:3px;height:2px;background:currentColor}
+#targetHint{display:flex;align-items:center;justify-content:space-between;gap:5px;margin:9px 2px 0;font:14px/1.4 var(--px);color:#c1d5fc}
+#padReceive{min-height:34px;font-size:14px;padding:0 10px}
+#padReceive[aria-pressed=true]{background:#153641;color:var(--mint);border-color:#43968f}
+#quickMessages .padChoices,#quickMessages .padProgress{grid-column:2;line-height:1.45}
+#quickMessages .padProgress{color:var(--mint);font-size:14px}
+#quickMessages .padChoices{display:flex;flex-wrap:wrap;gap:6px}
+#quickMessages .padSend{min-height:42px;overflow-wrap:anywhere}
+#padInbox{
+  position:fixed;z-index:90;top:calc(12px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));
+  width:min(430px,calc(100% - 28px - env(safe-area-inset-right) - env(safe-area-inset-left)));
+  max-height:70dvh;overflow:auto;overflow-wrap:anywhere;
+  color:#f6f4ff;background:#151938;border:2px solid #77e4d1;padding:16px;
+  box-shadow:0 0 0 3px #0a0b1f,0 10px 25px #050819b0,inset 0 4px #23445b
+}
+#padInbox h3{font:19px/1.4 var(--px);color:var(--mint);margin:0}
+#padInbox p{white-space:pre-wrap;margin:12px 0;background:#090e25;padding:10px;font-size:17px}
+#padInbox span{font-size:15px;color:#d4dbff}
+.padDecisions{display:flex;gap:10px;align-items:stretch;margin-top:14px}
+.padDecisions :is(a,button){min-height:46px;min-width:78px;justify-content:center;align-items:center}
+.padDecisions :first-child{flex:1}
+#padLaunch{font-size:18px;color:var(--mint)}
+@media(max-width:360px){#chatTargets button{font-size:14px;gap:4px}}

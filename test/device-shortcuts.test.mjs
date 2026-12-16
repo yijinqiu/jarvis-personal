@@ -1,9 +1,103 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {controls, deviceReply, shortcutURL} from '../public/console.js'
+import {chatTarget, controls, deviceReply, padReply, shortcutURL} from '../public/console.js'
 
 const phone={platform:'iPhone'}
 const tablet={platform:'iPad'}
+
+test('提取开头的目标设备，保留 Safari 搜索、地址和备忘录内的原文',()=>{
+  for(const [input,target,text] of [
+    ['让 Mac mini 暂停音乐','mac','暂停音乐'],
+    ['在 iPad 上打开米家','pad','打开米家'],
+    ['打开平板上的微信','pad','打开微信'],
+    ['用 iPad 导航到上海虹桥站','pad','导航到上海虹桥站'],
+    ['Mac mini 音量调到 30%','mac','音量调到 30%'],
+    ['在 Mac mini 上用 Safari 搜索 iPad 价格','mac','用 Safari 搜索 iPad 价格'],
+    ['请帮我在家里的电脑上用 Safari 打开 https://example.com/iPad?q=Mac','mac','用 Safari 打开 https://example.com/iPad?q=Mac'],
+    ['贾维斯，请帮我控制我的 pad 执行快捷指令晚安模式','pad','执行快捷指令晚安模式'],
+    ['让我的 iPad 帮我打开微信','pad','打开微信'],
+    ['控制家里的苹果电脑播放音乐','mac','播放音乐'],
+    ['Mac 上一首','mac','上一首'],
+    ['用 MAC MINI 新建备忘录：去哪里买 iPad？\nApple Store','mac','新建备忘录：去哪里买 iPad？\nApple Store']
+  ]){
+    assert.deepEqual(chatTarget(input),{target,text},input)
+    assert.deepEqual(chatTarget(input,target),{target,text},input)
+  }
+})
+
+test('设备选择和显式目标相反时拒绝，提问或提及其他设备时保留原文',()=>{
+  for(const [input,selection] of [
+    ['在 Mac mini 上打开微信','pad'],['打开平板上的微信','mac'],
+    ['在 iPhone 上打开米家','pad'],['请用手机导航到机场','mac'],
+    ['让 iPad 打开 Mac 上的微信','auto'],['让 iPad 在手机上打开米家','pad']
+  ])assert.ok(chatTarget(input,selection).error,input)
+  for(const text of ['在 iPhone 上打开微信','打开手机上的米家','我的 iPad 和 Mac 怎么同步？',
+    '在 iPad 上怎么打开米家','电脑音量怎么调低','电脑上的微信可以用吗','Mac mini 什么价位',
+    'iPad 打开微信需要哪些权限','如何让 Mac mini 暂停音乐','不要在 iPad 打开米家',
+    '用 Safari 搜索 iPad 最新价格','新建备忘录：打开平板上的微信'])
+    assert.deepEqual(chatTarget(text),{target:'auto',text})
+  assert.deepEqual(chatTarget('回家','pad'),{target:'pad',text:'回家'})
+  assert.deepEqual(chatTarget('打开微信','mac'),{target:'mac',text:'打开微信'})
+})
+
+test('本机仅指发送端，iPhone 操作留在手机，未接入的设备不回落到 Mac mini',()=>{
+  for(const [input,command] of [
+    ['在本机上暂停音乐','暂停音乐'],['本机上音量调到 30%','音量调到 30%'],
+    ['用 iPhone 导航到医院','导航到医院'],['让 iPhone 打开微信','打开微信'],
+    ['打开本机上的微信','打开微信'],['在手机上回家','回家']
+  ])assert.deepEqual(chatTarget(input,'auto','phone'),{target:'phone',text:command},input)
+  for(const here of ['mac','pad'])
+    assert.deepEqual(chatTarget('打开本机上的微信','auto',here),{target:here,text:'打开微信'})
+  for(const [text,selection,here] of [
+    ['在 MacBook Pro 上打开微信','auto','phone'],['在 MacBook 上暂停音乐','mac','mac'],
+    ['MacBook Air 音量调到 30%','auto','other'],['本机上暂停音乐','auto','other'],
+    ['在 iPhone 上打开微信','auto','pad'],['用手机导航到机场','auto','mac'],
+    ['在本机上打开微信','pad','phone'],['在 Mac mini 上把微信打开','pad','phone'],
+    ['在 iPad 上回家','mac','phone'],['在手机上回家','pad','phone']
+  ])assert.ok(chatTarget(text,selection,here).error,text)
+  for(const text of ['我的 MacBook 多少钱？','在本机上怎么打开微信','iPhone 适合运行哪些应用？','在 iPad 上能不能打开地图'])
+    assert.deepEqual(chatTarget(text,'auto','phone'),{target:'auto',text})
+  assert.deepEqual(chatTarget('用 iPad 回家','auto','phone'),{target:'pad',text:'回家'})
+  assert.deepEqual(chatTarget('在 Mac mini 上把微信打开','auto','phone'),{target:'mac',text:'把微信打开'})
+  assert.equal(deviceReply('打开微信',{...phone,phone:true}).mobile,'微信')
+  assert.equal(deviceReply('导航到医院',{...phone,phone:true}).map.label,'在地图中规划路线')
+  assert.deepEqual(Object.keys(deviceReply('暂停音乐',{...phone,phone:true})),['text'])
+})
+
+test('本机表达不可转发给另一台 iPad，搜索词和备忘录正文里的设备名除外',()=>{
+  for(const text of ['本机打开微信','在本机上打开米家','打开本机上的微信','用本机导航到学校','让 iPad 打开本机上的微信','在 MacBook 上打开微信'])
+    assert.deepEqual(Object.keys(padReply(text,[{label:text,name:'已有绑定'}],true)),['text'],text)
+  assert.equal(padReply('在本机上打开微信').mobile,'微信')
+  for(const text of ['用 Safari 搜索 MacBook Air 和 iPhone 怎么同步','新建备忘录：在本机上打开微信'])
+    assert.deepEqual(chatTarget('在 Mac 上'+text,'auto','phone'),{target:'mac',text})
+})
+
+test('iPad 本机和远端都支持微信、米家和固定地图操作，拒绝跨设备命令',()=>{
+  for(const remote of [false,true]){
+    assert.equal(padReply('打开微信',[],remote).mobile,'微信')
+    assert.equal(padReply('在 iPad 上打开米家',[],remote).mobile,'米家')
+    const map=padReply('用 iPad 导航到 Shanghai Station',[],remote).map
+    assert.equal(map.url,'https://maps.apple.com/?daddr=Shanghai%20Station')
+    for(const text of ['打开手机上的微信','让 iPhone 打开米家','请在 Mac 上打开微信','用我的电脑导航到车站'])
+      assert.deepEqual(Object.keys(padReply(text,[{label:text,name:'已有绑定'}],remote)),['text'])
+  }
+})
+
+test('远端 iPad 仅接受已绑定的完整口令，不推断灯具、场景、原名或歧义操作',()=>{
+  const links=[{label:'回家',name:'灯光模式'},{label:'关闭客厅灯',name:'关灯场景'}]
+  for(const text of ['回家','在 iPad 上运行快捷指令回家','让 iPad 回家'])
+    assert.equal(padReply(text,links,true).shortcut.name,'灯光模式')
+  assert.equal(padReply('关闭客厅灯',links,true).shortcut.name,'关灯场景')
+  for(const text of ['运行米家场景离家','运行米家场景灯光模式','执行快捷指令灯光模式','灯光模式',
+    '关闭卧室灯','关掉客厅灯','新建提醒','打开日历','运行快捷指令回\n家','导航到https://example.org'])
+    assert.deepEqual(Object.keys(padReply(text,links,true)),['text'],text)
+  const ambiguous=[...links,{label:'回 家',name:'开门'}]
+  assert.deepEqual(Object.keys(padReply('回家',ambiguous,true)),['text'])
+  assert.equal(padReply('回家',ambiguous).choices.length,2)
+  assert.equal(padReply('帮我关掉客厅灯',links).shortcut.name,'关灯场景')
+  assert.equal(padReply('运行米家场景离家').shortcut.name,'离家')
+  assert.equal(padReply('打开日历').bind,'打开日历')
+})
 
 test('iOS 固定 App 和模板只提供手动入口，与 Mac 指令分开',()=>{
   assert.equal(deviceReply('打开米家',phone).mobile,'米家')

@@ -25,6 +25,14 @@ test('明确中文请求只产生可审阅确认项，提议过程不操作电�
   assert.deepEqual(f.calls, []);
 });
 
+test('不把控制端本机或笔记本当成 Mac mini', () => {
+  const f = fixture();
+  for (const text of ['在本机上打开微信','打开 MacBook 上的微信','在 MacBook Pro 上暂停音乐','本机上音量调到 30%']) {
+    assert.equal(f.actions.propose(text, PHONE), null, text);
+  }
+  assert.deepEqual(f.calls, []);
+});
+
 test('白名单映射固定 bundle ID，仅使用 open -b 且不经过 shell', async () => {
   const f = fixture();
   for (const [text, bundle] of [
