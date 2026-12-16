@@ -33,7 +33,7 @@ npm ci --ignore-scripts
 sh native/package-mac.sh
 ```
 
-使用中继时，按[自建中继说明](relay/README.md)部署生成目录下的配置，然后运行 `open ./build/贾维斯.app`。只用专网时，按[专网说明](docs/tailscale.md)启动。两种方式都需要在本机确认访问范围。首次尝试建议只分享一个空项目。
+按[安装说明](native/README.md)将 `build/贾维斯.app` 移到 `~/Applications`。使用中继时，按[自建中继说明](relay/README.md)部署生成目录下的配置，然后运行 `open "$HOME/Applications/贾维斯.app"`。只用专网时，按[专网说明](docs/tailscale.md)启动。两种方式都需要在本机确认访问范围。首次尝试建议只分享一个空项目。
 
 ## 两种外网连接方式
 
@@ -156,7 +156,7 @@ sh native/package-mac.sh
 
 ## 构建和验收
 
-开发时在项目目录执行以下命令。打包前先退出旧版应用，避免替换正在运行的程序。
+在项目目录执行以下命令。默认在 `build/` 中打包，更新时先退出旧版，再替换个人应用程序文件夹中的副本。
 
 ```sh
 npm ci --ignore-scripts
@@ -166,7 +166,7 @@ python3 -B relay/test_offline.py
 sh native/package-mac.sh
 ```
 
-`启动贾维斯.command` 或 `npm start` 是本机浏览器开发入口，不能在该界面开启中继。桌面协议和编码测试见 [native/README.md](native/README.md)。主机状态目录 `~/Library/Application Support/JarvisControl/` 包含设备公钥、项目授权和可选的中继私钥及家庭设备凭据，请勿分享。
+`启动贾维斯.command` 优先打开 `~/Applications/贾维斯.app`。尚未安装时会进入本机浏览器开发界面，也可以用 `npm start` 进入开发模式。开发界面不能开启中继，工作台会排除当前源码目录。桌面协议和编码测试见 [native/README.md](native/README.md)。主机状态目录 `~/Library/Application Support/JarvisControl/` 包含设备公钥、项目授权和可选的中继私钥及家庭设备凭据，请勿分享。
 
 运行 `JARVIS_CODEX_INTEGRATION=1 node --test test/dual-writer.mjs` 可以验证两个 Codex 进程共用同一合成会话时的指令接收。测试使用临时目录和回环模拟模型，不需要真实项目或登录信息。
 

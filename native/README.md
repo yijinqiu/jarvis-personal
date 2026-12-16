@@ -1,6 +1,6 @@
 # 贾维斯 0.6.1 · macOS 主程序与桌面协议
 
-正式应用为 `build/贾维斯.app`，最低 macOS 14。主程序标识为 `com.jarvis.personal.mac`。[MacWindow.swift](MacWindow.swift) 与 [JarvisHost.swift](JarvisHost.swift) 编译进同一可执行文件。主程序自己检查 macOS 隐私授权（TCC）、采集屏幕、编码 H.264 并处理键鼠。正式应用无需额外启动 JarvisHost。
+正式应用安装在 `~/Applications/贾维斯.app`，最低 macOS 14。主程序标识为 `com.jarvis.personal.mac`。[MacWindow.swift](MacWindow.swift) 与 [JarvisHost.swift](JarvisHost.swift) 编译进同一可执行文件。主程序自己检查 macOS 隐私授权（TCC）、采集屏幕、编码 H.264 并处理键鼠。正式应用无需额外启动 JarvisHost。
 
 ## 主机使用与权限
 
@@ -22,7 +22,7 @@
 
 ## 打包版和开发版
 
-中继模式先按[部署说明](../relay/README.md)生成副本并进入 `build/configured/`，仅用专网时在源码根目录操作。请确保图形应用能从 `~/.local/node-current/bin`、`/opt/homebrew/bin` 或 `/usr/local/bin` 找到 Node.js 24。构建前先退出目标应用。
+中继模式先按[部署说明](../relay/README.md)生成副本并进入 `build/configured/`，仅用专网时在源码根目录操作。请确保图形应用能从 `~/.local/node-current/bin`、`/opt/homebrew/bin` 或 `/usr/local/bin` 找到 Node.js 24。默认将应用生成到 `build/`，请勿直接向运行中的应用打包。
 
 同一 Mac 用户下，不同源码副本共享 `~/Library/Application Support/JarvisControl/` 里的设备授权、控制套接字和可选中继凭据，也共享远控偏好。新建构建目录不会隔离运行数据。测试另一套配置时，请使用独立 macOS 用户，避免同时运行多个主机。
 
@@ -31,9 +31,13 @@ npm ci --ignore-scripts
 sh native/package-mac.sh
 ```
 
+1. 在访达中打开个人应用程序文件夹（⇧⌘G 输入 `~/Applications`，若没有则在个人主目录创建 `Applications`）。更新前先保存草稿，等贾维斯管理的任务结束，按 ⌘Q 退出旧版。
+2. 将 `build/贾维斯.app` 整包移到该文件夹，从新位置启动。后续更新仍使用同一安装位置，不要把应用链接回项目目录。
+3. 如需管理贾维斯自身的代码，先在 Codex 中打开源码项目，再从已安装的应用启动服务，在「设备与授权 → 项目授权」勾选该项目并保存。工作台会排除运行目录及其上下级目录，直接从源码或 `build/` 启动会让这个项目无法授权。任务结束后仍可在「工作台 → 会话」找到它。
+
 - 打包版通过 `--mac-ui --inline-desktop` 启动 Node 服务。主窗口使用非持久 WKWebView，首次启动凭证只用于注册本次运行的窗口身份。本机管理服务绑定 `127.0.0.1:47832`。
 - 外网默认使用 [自建中继](../relay/README.md)。Mac 主窗口启用后，中继服务绑定 `127.0.0.1:47834`，外部路径为 `https://relay.example.com/jarvis/`。使用 SSH 自动连接时无需手工启动隧道。另有独立的 [Tailscale 专网](../docs/tailscale.md) 选项。
-- `npm start` 或 `启动贾维斯.command` 可打开本机开发界面。普通浏览器界面不支持开启中继。开发模式可使用独立的 `build/JarvisHost.app` 测试桌面协议，该调试应用与打包版的 TCC 身份不同。两者共用远控开关偏好，避免同时运行。
+- 双击 `启动贾维斯.command` 优先打开已安装的应用。若要调试源码，先完全退出已安装的应用，再运行 `./启动贾维斯.command --dev` 或 `npm start`。普通浏览器界面不支持开启中继。开发模式可使用独立的 `build/JarvisHost.app` 测试桌面协议，该调试应用与打包版的 TCC 身份不同。两者共用远控开关偏好，避免同时运行。
 
 ## 桌面协议
 

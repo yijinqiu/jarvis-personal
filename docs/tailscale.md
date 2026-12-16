@@ -15,11 +15,11 @@ https://<主机名>.<专网名>.ts.net:8443/
 ## 启用
 
 1. 在 Mac 和控制设备上安装 Tailscale，加入同一专网。在专网管理控制台确认 MagicDNS、HTTPS 和 Serve 可用，按需限制设备访问。无需 Funnel 或云服务器。
-2. 用当前仓库[打包 Mac 程序](../native/README.md)。如果已经有贾维斯服务在运行，先保存草稿，等应用管理的任务结束后完全退出。关闭窗口仍会保留进程。已经运行的进程不会重新读取环境变量。
-3. 在仓库根目录运行下列命令，给本次启动显示专网选项。应用尚不会启动 Serve。
+2. 用当前仓库[打包并安装 Mac 程序](../native/README.md)。如果已经有贾维斯服务在运行，先保存草稿，等应用管理的任务结束后完全退出。关闭窗口仍会保留进程。已经运行的进程不会重新读取环境变量。
+3. 在终端运行下列命令，给本次启动显示专网选项。应用尚不会启动 Serve。
 
 ```sh
-open --env JARVIS_TAILSCALE=1 ./build/贾维斯.app
+open --env JARVIS_TAILSCALE=1 "$HOME/Applications/贾维斯.app"
 ```
 
 4. 在 Mac「设备与授权 → Tailscale 专网」点「开启专网访问」。也可在开发环境执行 `JARVIS_TAILSCALE=1 npm start` 并从本机浏览器操作。开发版使用独立的 JarvisHost，须按[开发说明](../native/README.md)准备。
