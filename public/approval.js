@@ -124,7 +124,7 @@ export function approvals({$,el,button,api,request,toast,store,boot,popup,refres
   }
   function relay(panel,config){
     if(!modern()){
-      panel('升级提示','请在 Mac 上退出贾维斯并打开 0.6.0 版，使用项目排查、原会话续接和提交回执。')
+      panel('升级提示','请在 Mac 上退出贾维斯并打开 0.6.1 版，使用项目排查、原会话续接和提交回执。')
       return
     }
     const box=panel('自建中继','使用你配置的服务器中转。主站与贾维斯共享浏览器安全域，服务器可读取转发内容。公网不接受四位配对码。')

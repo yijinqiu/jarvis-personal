@@ -2,8 +2,10 @@ const states=new Set(['pending','accepted','queued','failed','uncertain','missin
 const unresolved=new Set(['pending','uncertain','missing'])
 const routes=new Set(['send','queue'])
 const cleanError=error=>String(error?.message||error||'暂时无法确认送达结果').slice(0,500)
-const receiptFields=['owner','requestId','route','modern','sourceId','status','startedAt','updatedAt','handled','id','turnId']
+const receiptFields=['owner','requestId','route','modern','sourceId','status','startedAt','updatedAt','handled','id','turnId','desktop']
 const metadata=value=>Object.fromEntries(receiptFields.filter(key=>value[key]!==undefined).map(key=>[key,value[key]]))
+const desktopQueued=record=>record?.route==='send'&&record.status==='queued'&&record.desktop===true
+const settledQuery=record=>record?.status==='failed'||desktopQueued(record)
 
 // Keep routing explicit. A resumed thread is still the original conversation.
 export function workSubmission({id,cwd,text,thread,modern=false}){
@@ -22,7 +24,7 @@ export class WorkDelivery {
     this.api=api;this.storage=storage;this.namespace=namespace;this.uuid=uuid;this.now=now;this.onChange=onChange
     this.owner=null;this.record=null;this.busy=false;this.generation=0;this.nextCheck=0;this.persisted=true;this.memory=new Map()
   }
-  get blocked(){return this.busy||!!(this.record&&unresolved.has(this.record.status))}
+  get blocked(){return this.busy&&!settledQuery(this.record)||!!(this.record&&unresolved.has(this.record.status))}
   key(){return this.namespace+this.owner}
   bind(owner){
     if(owner===this.owner)return
@@ -55,18 +57,29 @@ export class WorkDelivery {
   logout(){this.forget();this.memory.clear();this.bind(null)}
   handled(){if(this.record){this.record.handled=true;this.save()}}
   valid(generation,record){return this.generation===generation&&this.record===record&&this.owner===record.owner}
-  receipt(record,value){
+  receipt(record,value,keepKnown=false){
+    const reject=message=>{
+      if(!keepKnown)record.status='uncertain'
+      if(!(keepKnown&&record.status==='failed'&&record.error))record.error=message
+    }
     if(!value||value.requestId!==record.requestId||!states.has(value.status)){
-      Object.assign(record,{status:'uncertain',error:'回执无法核对，请先检查原会话，勿重复发送。'})
+      reject('回执无法核对，请先检查原会话，勿重复发送。')
       return
     }
     if(value.id&&record.sourceId&&value.id!==record.sourceId){
-      Object.assign(record,{status:'uncertain',error:'回执会话不匹配，请在 Mac 核对，勿重复发送。'})
+      reject('回执会话不匹配，请在 Mac 核对，勿重复发送。')
       return
     }
+    if(keepKnown&&unresolved.has(value.status)){
+      reject(value.error?cleanError(value.error):'暂时未能重新核对回执，保留上次确认的结果。')
+      return
+    }
+    if(record.status!==value.status||value.status==='accepted'&&value.desktop===true&&value.turnId!==record.turnId)
+      record.handled=false
     Object.assign(record,{status:value.status,error:value.error?cleanError(value.error):'',updatedAt:this.now()})
     if(typeof value.id==='string')record.id=value.id
     if(typeof value.turnId==='string')record.turnId=value.turnId
+    if(typeof value.desktop==='boolean')record.desktop=value.desktop
   }
   async submit({route,payload,cwd,title='',modern=false}){
     if(!this.owner)throw Error('请先登录设备')
@@ -97,19 +110,22 @@ export class WorkDelivery {
   }
   async check(force=false){
     const record=this.record,generation=this.generation
-    if(!record||!record.modern||!unresolved.has(record.status)||this.busy||(!force&&this.now()<this.nextCheck))return record
+    const eligible=record&&(unresolved.has(record.status)||desktopQueued(record)||force&&record.status==='failed')
+    if(!record?.modern||!eligible||this.busy||(!force&&this.now()<this.nextCheck))return record
+    const keepKnown=settledQuery(record)
     this.busy=true;this.onChange(record)
     try{
       const value=await this.api(record.route,{op:'status',requestId:record.requestId})
       if(!this.valid(generation,record))return null
-      this.receipt(record,value)
+      this.receipt(record,value,keepKnown)
     }catch(error){
       if(!this.valid(generation,record))return null
-      Object.assign(record,{status:'uncertain',error:cleanError(error)})
+      if(!keepKnown)record.status='uncertain'
+      if(!(keepKnown&&record.status==='failed'&&record.error))record.error=cleanError(error)
     }finally{
       if(this.valid(generation,record)){
         this.busy=false
-        this.nextCheck=this.now()+(record.status==='pending'?1500:10000)
+        this.nextCheck=this.now()+(desktopQueued(record)?2000:record.status==='pending'?1500:10000)
         this.save()
       }
     }

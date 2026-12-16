@@ -297,6 +297,7 @@ export class Codex {
         }
       } catch { /* No inference is preferable to inventing an execution status. */ }
     }
+    normalized.lastTurnId = turns[0]?.id;
     normalized.canResume = false;
     if (UUID.test(id) || normalized.canSend || normalized.canSteer) try {
       const queue = await this.queueList(id);
@@ -372,17 +373,55 @@ export class Codex {
     if (this.locks.has(id)) throw new Error('该会话正在提交操作，请勿重复发送');
     this.locks.add(id); try { return await action(); } finally { this.locks.delete(id); }
   }
-  async send({ id, cwd, text, expectedTurnId, resume = false } = {}) {
+  async models() {
+    if(this.modelCache?.until>Date.now())return this.modelCache.list;
+    const models=new Map(),seen=new Set();
+    let cursor;
+    do {
+      const page=await this.request('model/list',{limit:100,includeHidden:false,...(cursor?{cursor}:{})});
+      if(!Array.isArray(page?.data))throw Error('无法获取本机的 Codex 模型。');
+      for(const m of page.data){
+        const id=m?.model||m?.id;
+        if(m?.hidden||typeof id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(id))continue;
+        models.set(id,{id,name:textOf(m.displayName).trim().slice(0,90)||id,isDefault:m.isDefault===true});
+      }
+      cursor=page.nextCursor;
+      if(cursor&&(typeof cursor!=='string'||seen.has(cursor)||seen.size>=10))throw Error('模型列表分页无效。');
+      seen.add(cursor);
+    }while(cursor);
+    const list=[...models.values()];
+    this.modelCache={list,until:Date.now()+60_000};
+    return list;
+  }
+  async requireModel(model) {
+    if (typeof model!=='string'||!model||!(await this.models()).some(m=>m.id===model))
+      throw Error('所选模型不可用，请刷新模型列表。');
+  }
+  async receivedTurn(id,requestId) {
+    if(!UUID.test(id)||!UUID.test(requestId))return null;
+    const {thread}=await this.request('thread/read',{threadId:id,includeTurns:false});
+    if(thread?.id!==id||!await this.allowed(thread.cwd))return null;
+    const page=await this.request('thread/turns/list',{threadId:id,itemsView:'summary',deferImages:true,sortDirection:'desc',limit:8});
+    // Only a user message bearing our original client ID proves consumption.
+    const turn=page?.data?.find(t=>t.items?.some(i=>i.type==='userMessage'&&i.clientId===requestId));
+    return turn?.id&&submissionId(turn.id)?turn.id:null;
+  }
+  async send({ id, cwd, text, expectedTurnId, resume = false, allowDesktop=false, requestId, model } = {}) {
     if (typeof resume !== 'boolean' || resume && (!id || expectedTurnId || !UUID.test(id))) throw new Error('继续原会话必须显式指定原 UUID，不能同时指定活跃轮次');
     if (typeof text !== 'string' || !text.trim() || text.length > 32_000) throw new Error('请输入不超过 32,000 字符的任务');
     if (id) this.validateId(id);
     return this.withLock(id || 'new-task', async () => {
       await this.ensure();
       if (!this.rpc) throw new Error('当前只有只读历史，未连接实际 Codex 进程，不能下达任务');
+      if(model!==undefined){
+        if(expectedTurnId)throw Error('当前轮次只能沿用原模型。');
+        await this.requireModel(model);
+      }
+      const choice=model?{model}:{};
       if (!id) {
         if (expectedTurnId) throw new Error('新任务不能指定旧轮次');
         cwd = await this.canonical(cwd);
-        const result = await this.request('thread/start', { ...this.startParams(cwd), environments: this.localEnvironments(cwd) });
+        const result = await this.request('thread/start', { ...this.startParams(cwd), ...choice, environments: this.localEnvironments(cwd) });
         await this.verifyPolicy(result, cwd);
         id = result.thread.id; this.validateId(id); this.owned.set(id, cwd);
       } else {
@@ -401,7 +440,22 @@ export class Codex {
         }
         if (expectedTurnId) throw new Error('指定轮次已经结束，未自动创建新轮次');
         if (resume ? !state.thread.canResume : !state.thread.canSend) throw new Error('无法确认该会话空闲且无队列冲突；明确完成的未加载会话须选择“继续原会话”，未知状态不能恢复');
-        const resumed = await this.request('thread/resume', { threadId: id, ...this.startParams(cwd), excludeTurns: true });
+        let resumed;
+        try {
+          resumed = await this.request('thread/resume', { threadId: id, ...this.startParams(cwd), ...choice, excludeTurns: true });
+        } catch (error) {
+          // Only the exact, pre-input rejection for this UUID can switch delivery paths.
+          // A timeout, a failed turn/start or a different writer ID never causes enqueue.
+          const reason=String(error.message).replace(/^Codex 请求失败：/,'').replace(/^thread-store conflict: /,'');
+          if(!resume||reason!=='thread '+id+' already has an active writer')throw error;
+          if(model)throw Error('桌面 Codex 持有原会话，无法远程更换模型。请选择沿用原模型再发送，或在桌面更改模型。指令未提交。');
+          if(allowDesktop!==true||!UUID.test(requestId))throw Error('桌面 Codex 正在使用该会话。请保留原稿，刷新后通过原会话发送。');
+          const latest=(await this.read(id)).thread;
+          if(latest.cwd!==cwd||!latest.canResume||latest.queueCount!==0||latest.lastTurnId!==state.thread.lastTurnId)
+            throw Error('原会话状态已变更，请刷新后确认当前轮次。指令未提交。');
+          const queued=await this.queueLocked({id,text,requestId,expectedCwd:cwd,emptyOnly:true});
+          return {...queued,desktop:true};
+        }
         if (resumed?.thread?.id !== id) throw new Error('Codex 恢复了不同会话，已拒绝发送');
         await this.verifyPolicy(resumed, cwd);
         if (resumed.thread.canAcceptDirectInput !== true) throw new Error('原会话不接受直接输入，已拒绝发送');
@@ -415,7 +469,7 @@ export class Codex {
       if (latest?.id !== id || await this.canonical(latest.cwd) !== cwd || statusOf(latest) !== 'idle' || latest.canAcceptDirectInput !== true) throw new Error('提交前会话状态发生变化，请刷新后重试');
       let result;
       try {
-        result = await this.request('turn/start', { threadId: id, cwd, input: input(text), clientUserMessageId: randomUUID(),
+        result = await this.request('turn/start', { threadId: id, cwd, ...choice, input: input(text), clientUserMessageId: requestId&&UUID.test(requestId)?requestId:randomUUID(),
           approvalPolicy: 'never', approvalsReviewer: 'user', runtimeWorkspaceRoots: [cwd], sandboxPolicy: this.policy(cwd), environments: this.localEnvironments(cwd) });
       } catch (error) { this.uncertain.add(id); throw error; }
       if (!result?.turn?.id) { this.uncertain.add(id); throw new Error('Codex 未返回执行轮次，请刷新检查，勿重复发送'); }
@@ -441,60 +495,64 @@ export class Codex {
     if (typeof id !== 'string' || !UUID.test(id)) throw new Error('排队必须使用原会话完整 UUID，不能使用名称');
     if (typeof requestId !== 'string' || !UUID.test(requestId)) throw new Error('排队 requestId 必须为 UUID');
     if (typeof text !== 'string' || !text.trim() || text.length > 32_000) throw new Error('请输入不超过 32,000 字符的留言');
+    return this.withLock(id,()=>this.queueLocked({id,text,requestId}));
+  }
+  async queueLocked({id,text,requestId,expectedCwd,emptyOnly=false}) {
     requestId = requestId.toLowerCase();
-    return this.withLock(id, async () => {
-      await this.ensure();
-      if (!this.rpc) throw new Error('当前只有只读历史，未连接队列协议；不能确认入队，未运行 CLI 兼容命令');
-      const inspect = async () => {
-        const { thread } = await this.request('thread/read', { threadId: id, includeTurns: false });
-        if (thread?.id !== id) throw new Error('Codex 返回了不匹配的会话');
-        return this.canonical(thread.cwd);
-      };
-      const cwd = await inspect(), digest = queueDigest(id, text);
-      let record = this.queueRequests.get(requestId);
-      if (record && (record.id !== id || record.digest !== digest)) throw new Error('该 requestId 已用于其他输入，不能重复使用');
-      if (record?.result) return { ...record.result };
-      const accept = row => {
-        if (!submissionId(row?.id) || row.clientUserMessageId !== requestId ||
-          !Array.isArray(row.input) || row.input.length !== 1 || row.input[0]?.type !== 'text' || row.input[0]?.text !== text)
-          throw new Error('Codex 未确认同一条排队输入');
-        const result = { id, queued: true, submissionId: row.id, requestId };
-        record ||= { id, digest };
-        record.result = result; this.queueRequests.set(requestId, record);
-        if (![...this.queueRequests.values()].some(r => r.id === id && !r.result)) this.queueUncertain.delete(id);
-        return { ...result };
-      };
-      const find = rows => {
-        const matches = rows.filter(row => row.clientUserMessageId === requestId);
-        if (matches.length > 1) throw new Error('同一 requestId 出现多个队列项，请在原 Codex 核查');
-        return matches[0];
-      };
-      const unresolved = () => Object.assign(new Error('排队结果不确定：可能已写入并被消费。未重发，请在原 Codex 核查队列与会话；保留 requestId 以便再次核实。'), { requestId });
-      if (record) {
-        try {
-          const found = find(await this.queueList(id));
-          if (found) return accept(found);
-        } catch { /* Never turn a failed read into another mutation. */ }
-        throw unresolved();
-      }
-      if (this.queueUncertain.has(id)) throw new Error('此会话有未核实的排队输入，已阻止新提交；请先检查原 Codex');
-      if (this.queueRequests.size >= 1024) throw new Error('本次运行的提交记录已满，请先核实所有任务后重新连接');
-      const existing = find(await this.queueList(id));
-      if (existing) return accept(existing);
-      if (await inspect() !== cwd) throw new Error('会话目录发生变化，已取消排队');
-      record = { id, digest }; this.queueRequests.set(requestId, record);
+    await this.ensure();
+    if (!this.rpc) throw new Error('当前只有只读历史，未连接队列协议；不能确认入队，未运行 CLI 兼容命令');
+    const inspect = async () => {
+      const { thread } = await this.request('thread/read', { threadId: id, includeTurns: false });
+      if (thread?.id !== id) throw new Error('Codex 返回了不匹配的会话');
+      return this.canonical(thread.cwd);
+    };
+    const cwd = await inspect(), digest = queueDigest(id, text);
+    if(expectedCwd&&expectedCwd!==cwd)throw Error('原会话目录已变化，拒绝提交。');
+    let record = this.queueRequests.get(requestId);
+    if (record && (record.id !== id || record.digest !== digest)) throw new Error('该 requestId 已用于其他输入，不能重复使用');
+    if (record?.result) return { ...record.result };
+    const accept = row => {
+      if (!submissionId(row?.id) || row.clientUserMessageId !== requestId ||
+        !Array.isArray(row.input) || row.input.length !== 1 || row.input[0]?.type !== 'text' || row.input[0]?.text !== text)
+        throw new Error('Codex 未确认同一条排队输入');
+      const result = { id, queued: true, submissionId: row.id, requestId };
+      record ||= { id, digest };
+      record.result = result; this.queueRequests.set(requestId, record);
+      if (![...this.queueRequests.values()].some(r => r.id === id && !r.result)) this.queueUncertain.delete(id);
+      return { ...result };
+    };
+    const find = rows => {
+      const matches = rows.filter(row => row.clientUserMessageId === requestId);
+      if (matches.length > 1) throw new Error('同一 requestId 出现多个队列项，请在原 Codex 核查');
+      return matches[0];
+    };
+    const unresolved = () => Object.assign(new Error('排队结果不确定：可能已写入并被消费。未重发，请在原 Codex 核查队列与会话；保留 requestId 以便再次核实。'), { requestId });
+    if (record) {
       try {
-        const result = await this.request('thread/queue/add', { threadId: id, input: input(text), clientUserMessageId: requestId });
-        return accept(result?.queuedSubmission);
-      } catch {
-        this.queueUncertain.add(id);
-        try {
-          const found = find(await this.queueList(id));
-          if (found && await inspect() === cwd) return accept(found);
-        } catch { /* A disappeared item may already have been consumed. */ }
-        throw unresolved();
-      }
-    });
+        const found = find(await this.queueList(id));
+        if (found) return accept(found);
+      } catch { /* Never turn a failed read into another mutation. */ }
+      throw unresolved();
+    }
+    if (this.queueUncertain.has(id)) throw new Error('此会话有未核实的排队输入，已阻止新提交；请先检查原 Codex');
+    if (this.queueRequests.size >= 1024) throw new Error('本次运行的提交记录已满，请先核实所有任务后重新连接');
+    const queue=await this.queueList(id);
+    const existing=find(queue);
+    if (existing) return accept(existing);
+    if (emptyOnly&&queue.length)throw Error('原会话有其他排队留言，本次指令未提交。');
+    if (await inspect() !== cwd) throw new Error('会话目录发生变化，已取消排队');
+    record = { id, digest }; this.queueRequests.set(requestId, record);
+    try {
+      const result = await this.request('thread/queue/add', { threadId: id, input: input(text), clientUserMessageId: requestId });
+      return accept(result?.queuedSubmission);
+    } catch {
+      this.queueUncertain.add(id);
+      try {
+        const found = find(await this.queueList(id));
+        if (found && await inspect() === cwd) return accept(found);
+      } catch { /* A disappeared item may already have been consumed. */ }
+      throw unresolved();
+    }
   }
   async database() {
     try {

@@ -19,7 +19,7 @@ export const relayOrigin='https://relay.example.com'
 export const relayPath='/jarvis/'
 export const relayURL=relayOrigin+relayPath
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.png':'image/png','.webmanifest':'application/manifest+json','.woff2':'font/woff2'}
-const assets=new Set(['index.html','app.css','app.js','pixel.js','voice.js','voice.css','console.css','console.js','approval.js','pad.js','delivery.js','jobs.js','fonts/pixel.woff2','desktop.js','manifest.webmanifest','sw.js','icon-192.png','icon-512.png','touch.png'])
+const assets=new Set(['index.html','app.css','app.js','pixel.js','voice.js','voice.css','console.css','console.js','approval.js','pad.js','delivery.js','jobs.js','models.js','fonts/pixel.woff2','desktop.js','manifest.webmanifest','sw.js','icon-192.png','icon-512.png','touch.png'])
 async function body(req,binary=false,max=(binary?32:7)*1024*1024) {
   const chunks=[]
   let total=0
@@ -154,7 +154,7 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
         const b=upload?Object.fromEntries(url.searchParams):input
         if(route==='/api/me')return json({admin:local,name:device.name,id:device.id,origin:local?origin:base,
           projects:projects.filter(p=>local||manager||roots.includes(p.cwd)),roots,desktop:desktop.status,
-          portal:{version:6,pad:true,agent:!!jobs,delivery:true,manager,relayOnly,tailnet,lan: native ? lan.setup():{configured:lan.setup().configured},monitor:access.state.monitor===true,canApprove:access.canApprove(device),publicRelay,
+          portal:{version:6,models:typeof codex.models==='function',desktopDelivery:true,pad:true,agent:!!jobs,delivery:true,manager,relayOnly,tailnet,lan: native ? lan.setup():{configured:lan.setup().configured},monitor:access.state.monitor===true,canApprove:access.canApprove(device),publicRelay,
             ...(local?{relay:relayInfo()}:{}),speech:speech.available,house:local?house.setup():{configured:house.setup().configured}},
           pinSet:local&&!!access.state.pin,
           pairUntil:local&&access.pair?.attempts>0?access.pair.expires:0,
@@ -165,6 +165,11 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
         if(route==='/api/desktop')return json(access.ticket(device.id,base))
         if(route==='/api/speech')return json(await speech.recognize(input))
         if(route==='/api/answer'){
+          if(b.mode==='models'){
+            const models=await codex.models()
+            access.check(auth,local,base)
+            return json({models})
+          }
           if(b.mode==='job'){
             if(!jobs)fail('主机尚未开启任务执行。',409)
             if(b.op==='status')return json(jobs.status(device.id,b.requestId))
@@ -175,7 +180,8 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
             fail('未知的任务操作。')
           }
           const authorized=roots
-          const startJob=()=>{
+          const startJob=async()=>{
+            if(b.model!==undefined)await codex.requireModel(b.model)
             if(authorized!==roots)fail('项目授权已变更，请刷新后重试。',409)
             if(!jobs)fail('请更新贾维斯主程序后重试。',409)
             access.check(auth,local,base)
@@ -189,14 +195,14 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
                 fail('Mac 已停用远程操作，请在本机打开远程查看和键鼠控制。',403)
               return json({text:action.label+'？请在 60 秒内确认。',action,mac:true})
             }
-            if(b.mode==='mac'&&b.background===true)return startJob()
+            if(b.mode==='mac'&&b.background===true)return await startJob()
             if(b.mode==='mac')return json({mac:true,text:'请用明确的软件操作，例如「打开微信」「暂停音乐」「音量调到 50%」「用 Safari 搜索 上海天气」或「新建备忘录：明天下午三点开会」。每次操作仍需确认。'})
             const light=await lan.query(b.text,device.id)
             if(light)return json({...light,lan:true})
             const result=await house.query(b.text,device.id)
             if(result)return json({...result,house:true})
           }
-          if(b.mode==='chat'&&b.background===true)return startJob()
+          if(b.mode==='chat'&&b.background===true)return await startJob()
           if(!['chat','summary'].includes(b.mode))fail('未知的对话模式')
           return json({...await assistant.reply(b,device.id),chat:true})
         }
@@ -285,13 +291,21 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
           const run=async()=>{
             if(instance!==codex)fail('授权已变更，请刷新工作台。',409)
             access.check(auth,local,base)
+            if(enqueue&&b.model!==undefined)fail('排队留言只能沿用原会话模型。')
             const result=await (enqueue?instance.queue({id:b.id,text:b.text,requestId:b.requestId}):
-              instance.send({id:b.id,cwd:b.cwd,text:b.text,expectedTurnId:b.expectedTurnId,resume:b.resume===true,requestId:b.requestId}))
+              instance.send({id:b.id,cwd:b.cwd,text:b.text,expectedTurnId:b.expectedTurnId,resume:b.resume===true,requestId:b.requestId,allowDesktop:b.async===true&&b.allowDesktop===true,...(b.model!==undefined?{model:b.model}:{})}))
             snapshot=null
             return result
           }
           if(b.op!==undefined||b.async||b.requestId!==undefined){
-            return json(delivery.dispatch([device.id,local,base],enqueue?'queue':'send',b,run))
+            const owner=[device.id,local,base],kind=enqueue?'queue':'send'
+            if(b.op==='status'){
+              const receipt=await delivery.confirm(owner,kind,b,(id,key)=>instance.receivedTurn(id,key))
+              access.check(auth,local,base)
+              if(instance!==codex)fail('授权已变更，请刷新工作台。',409)
+              return json(receipt)
+            }
+            return json(delivery.dispatch(owner,kind,b,run))
           }
           return json(await run())
         }

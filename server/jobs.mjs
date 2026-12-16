@@ -35,16 +35,16 @@ function prompt(text,history,roots){
   ].join('\n')
 }
 
-export function agentArgs(roots){
+export function agentArgs(roots,model){
   return ['exec','--ephemeral','--ignore-user-config','--ignore-rules','--skip-git-repo-check','--json','--color','never',
     '-c','approval_policy="never"','-c','default_permissions="jarvis"','-c',profile,
     '-c','web_search="disabled"',...disabled.flatMap(f=>['-c','features.'+f+'=false']),
-    ...roots.flatMap(root=>['--add-dir',root]),'-']
+    ...(model?['--model',model]:[]),...roots.flatMap(root=>['--add-dir',root]),'-']
 }
 
 const empty={job:true,status:'missing'}
 const done=j=>j.status!=='running'
-const publicJob=j=>({job:true,requestId:j.requestId,status:j.status,scope:j.scope,question:j.question,
+const publicJob=j=>({job:true,requestId:j.requestId,status:j.status,scope:j.scope,model:j.model,question:j.question,
   started:j.started,updated:j.updated,steps:j.steps,changes:j.changes,progress:j.progress,
   ...(done(j)?{text:j.text}:{})})
 
@@ -62,7 +62,8 @@ export class Jobs{
   }
   start(b,device,allowed){
     this.prune()
-    const {text,requestId}=b
+    const {text,requestId,model}=b
+    if(model!==undefined&&(typeof model!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(model)))fail('模型名称无效。')
     if(!validRequest(requestId)||typeof text!=='string'||!text.trim()||text.length>4000)fail('请输入 1 至 4000 字，并刷新后重试。')
     const scope=b.scope??''
     if(typeof scope!=='string'||scope&&!allowed.includes(scope))fail('项目未授权，请重新选择。',403)
@@ -70,7 +71,7 @@ export class Jobs{
     verify(roots)
     const prev=this.current.get(device),key=digest([device,requestId])
     if(prev?.requestId===requestId){
-      if(prev.scope!==scope||prev.question!==text)fail('请求编号与原指令不符。',409)
+      if(prev.scope!==scope||prev.question!==text||prev.model!==model)fail('请求编号与原指令不符。',409)
       return publicJob(prev)
     }
     if(this.ids.has(key))fail('这条指令已经提交过，请核对原结果。',409)
@@ -79,7 +80,7 @@ export class Jobs{
     const now=this.clock()
     const history=prev?.scope===scope&&prev.status==='completed'?
       [...prev.history,{role:'user',text:prev.question},{role:'assistant',text:prev.text.slice(-6000)}].slice(-12):[]
-    const job={requestId,scope,roots,question:text,status:'running',started:now,updated:now,steps:0,changes:0,
+    const job={requestId,scope,roots,model,question:text,status:'running',started:now,updated:now,steps:0,changes:0,
       progress:['正在连接 Mac mini 上的 Codex'],history,controller:new AbortController()}
     this.ids.set(key,now+24*3600_000)
     this.current.set(device,job)
@@ -126,7 +127,7 @@ export class Jobs{
       cwd=await mkdtemp(join(tmpdir(),'jarvis-job-'))
       if(signal.aborted)throw Error()
       verify(roots)
-      child=this.launch('codex',agentArgs(roots),{cwd,stdio:['pipe','pipe','pipe'],shell:false,
+      child=this.launch('codex',agentArgs(roots,j.model),{cwd,stdio:['pipe','pipe','pipe'],shell:false,
         detached:process.platform!=='win32',env:{HOME:homedir(),PATH:process.env.PATH,LANG:'en_US.UTF-8',TMPDIR:cwd,
           OPENSSL_CONF:'/dev/null',...(process.env.CODEX_HOME?{CODEX_HOME:process.env.CODEX_HOME}:{})}})
       signal.addEventListener('abort',stop,{once:true})

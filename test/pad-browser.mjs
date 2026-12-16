@@ -46,7 +46,7 @@ const jobs=new Jobs({launch(file,args,options){
   const finish=()=>{proc.stdout.end();proc.emit('close',0)}
   proc.kill=()=>{finish();return true}
   proc.stdin.once('data',d=>{
-    prompts.push({input:String(d),complete:()=>{
+    prompts.push({args,input:String(d),complete:()=>{
       emit({type:'item.completed',item:{type:'file_change',status:'completed',changes:[{}]}})
       emit({type:'item.completed',item:{type:'command_execution',exit_code:0}})
       emit({type:'item.completed',item:{type:'agent_message',phase:'final_answer',text:'模拟修复已复测通过'}})
@@ -62,7 +62,7 @@ access.save({...access.state,roots:[project]})
 const app=createApp({state:join(temporary,'state'),root,jobs,
   adminOrigin:'http://127.0.0.1:1',relayOnly:true,
   projects:[{cwd:project,name:'模拟项目'}],desktop,macActions,
-  makeCodex:()=>({list:async()=>({mode:'managed',threads:[]}),statusOnly:async()=>[],close(){}}),
+  makeCodex:()=>({models:async()=>[{id:'test-model',name:'测试模型'}],requireModel:async model=>assert.equal(model,'test-model'),list:async()=>({mode:'managed',threads:[]}),statusOnly:async()=>[],close(){}}),
   assistant:{reply:async()=>{throw Error('Pad and Mac commands must not fall through to a model')},cancel(){},close(){}},
   speech:{available:false,recognize:async()=>{throw Error('Microphone use is forbidden')},close(){}},
   house:noService,lan:{...noService,setup:()=>({configured:false,lights:[]})}
@@ -328,13 +328,16 @@ try{
   await windows.page.goto(entry)
   await home(windows.page)
   await windows.page.selectOption('#jobScope',project)
+  await windows.page.selectOption('#homeModel','test-model')
   await say(windows.page,'检查模拟项目的失败测试，修好并复测')
   await textAt(windows.page,'#quickMessages .waiting',/命令未通过/)
   assert.equal(prompts.length,1)
+  assert.equal(prompts[0].args[prompts[0].args.indexOf('--model')+1],'test-model')
   await windows.page.reload()
   await home(windows.page)
   await windows.page.locator('.jobStop').waitFor()
   assert.equal(await windows.page.inputValue('#jobScope'),project)
+  assert.equal(await windows.page.inputValue('#homeModel'),'test-model')
   assert.equal(await windows.page.isDisabled('#ask'),true)
   assert.equal(await windows.page.getByText('NEVER_EXPOSE_RAW_OUTPUT').count(),0)
   await windows.page.locator('.jobDetails summary').click()

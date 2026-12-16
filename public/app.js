@@ -1,3 +1,4 @@
+import {modelPicker} from './models.js'
 import {approvals} from './approval.js'
 import {catalog,controls} from './console.js'
 import {mountDesktop} from './desktop.js'
@@ -198,6 +199,7 @@ async function enter(){
   await syncMe()
   $('gate').hidden=true;$('shell').hidden=false
   desktop??=mountDesktop(api,toast)
+  void pickModel.load()
   consoleUI.mount()
   $('homeNav').hidden=me.admin&&!me.portal
   $('shell').classList.toggle('client',!$('homeNav').hidden)
@@ -205,6 +207,7 @@ async function enter(){
   show(me.admin?(me.roots.length?'activity':'settings'):(deepRemote||desktopClient?'remote':'home'))
 }
 let threads=[],selected=null,filter='all',mode='none',cwd='',cur=null,lastHistory='',pending=false
+const pickModel=modelPicker({$,api,account:()=>me,toast})
 const workDelivery=new WorkDelivery({api,namespace:'jarvis-work-delivery:'+basePath+':',
   storage:{getItem:key=>sessionStorage.getItem(key),setItem:(key,value)=>sessionStorage.setItem(key,value),removeItem:key=>sessionStorage.removeItem(key)},
   onChange:()=>{renderDelivery();queueMicrotask(settleDelivery)}})
@@ -503,6 +506,7 @@ async function choose(id,open=true,globalView=false){
   $('history').replaceChildren(place)
   $('compose').hidden=mode==='readonly-history'
   $('notice').textContent='工作区内可写 · 自动拒绝提权请求'
+  pickModel.work(null,pending)
   $('send').textContent='开始任务';$('stop').hidden=true
   renderDelivery()
   if(open)$('command').focus()
@@ -512,6 +516,7 @@ async function readThread(id){
   const {thread:t,items}=await api('read',{id})
   if(id!==selected||call!==reading||!me)return
   cur=t;lastReadAt=Date.now()
+  pickModel.work(t,pending)
   const index=threads.findIndex(item=>item.id===id&&item.cwd===t.cwd)
   if(index>=0&&threads[index].status!==t.status&&Number(t.updatedAt)>=Number(threads[index].updatedAt)){
     threads[index]=t;snapshotVersion=''
@@ -521,7 +526,7 @@ async function readThread(id){
   $('taskState').textContent=status(t)
   $('taskState').className='tag '+t.status
   const resume=me.portal?.delivery&&t.canResume===true&&!t.canSteer
-  $('notice').textContent=(t.canSteer?'追加到当前执行，沿用原任务权限。':resume?'继续原会话，在已授权工作区恢复后追加这条指令。':t.canSend?'继续此会话，在已授权的工作区内执行。':t.inferred&&isRunning(t)?'根据 Mac 近期活动判断。留言进入原会话队列，等待桌面 Codex 读取。':'仅给原会话排队。原 Codex 读取后才会执行，沿用原会话权限。')+
+  $('notice').textContent=(t.canSteer?'追加到当前执行，沿用原任务权限。':resume?(me.portal.desktopDelivery?'继续原会话。桌面已打开时由原 Codex 按原权限和模型接收。':'继续原会话，在已授权工作区恢复后追加这条指令。'):t.canSend?'继续此会话，在已授权的工作区内执行。':t.inferred&&isRunning(t)?'根据 Mac 近期活动判断。留言进入原会话队列，等待桌面 Codex 读取。':'仅给原会话排队。原 Codex 读取后才会执行，沿用原会话权限。')+
     (Number.isSafeInteger(t.queueCount)&&t.queueCount>=0?' 当前队列 '+t.queueCount+' 条。':'')
   $('send').textContent=t.canSteer?'追加指令':resume?'继续原会话':t.canSend?'发送':'排队留言'
   $('stop').hidden=!t.canSteer
@@ -580,18 +585,19 @@ function renderDelivery(){
     return
   }
   const context=deliveryContext(record),known=['accepted','queued','failed'].includes(record.status)
-  const canQuery=record.modern&&me.portal?.delivery&&!known
+  const desktop=record.desktop===true
+  const canQuery=record.modern&&me.portal?.delivery&&(!known||record.status==='failed'||desktop&&record.status==='queued')
   const messages={
     pending:['正在确认送达','Mac 正在确认这条指令，请勿重复发送。'],
-    accepted:['指令已接收','Codex 已接收指令，执行结果请查看会话。'],
-    queued:['已加入原会话队列','等待原 Codex 读取后执行，可查看会话中的队列数量。'],
-    failed:['本次提交失败','尚未确认成功，请查看原因后处理。'],
+    accepted:desktop?['原会话已接收','已在原 Codex 会话中找到这条指令的新轮次。请查看会话执行结果。']:['指令已接收','Codex 已接收指令，执行结果请查看会话。'],
+    queued:desktop?['等待桌面 Codex 接收','已交给原会话。正在核对执行轮次，通常需约 10 秒。若长时间未接收，请在桌面打开原会话，勿重复发送。']:['已加入原会话队列','等待原 Codex 读取后执行，可查看会话中的队列数量。'],
+    failed:['本次提交失败',record.error?'':record.restored?'可点「查询回执」核对原因。主机重启后可能无法恢复详情。':'请核对原会话后再处理。'],
     uncertain:['送达结果待核对',canQuery?'连接中断或回执无法确认，正在查询，请勿重复发送。':'当前主机无法查询回执，请先在原会话和队列核对。'],
     missing:['暂未找到回执','没有回执不代表没有执行。请先在原会话和队列核对，勿重复发送。']
   }
   const [title,message]=messages[record.status]
   $('deliveryTitle').textContent=title
-  $('deliveryText').textContent=message+(context.root&&record.error?' '+record.error:'')+
+  $('deliveryText').textContent=message+((context.root||record.status==='failed'&&!record.sourceId)&&record.error?' '+record.error:'')+
     (record.text===null?' 本页已刷新，原稿未保存在浏览器。':!known||record.status==='failed'?' 原稿仍在本页，刷新前可复制保留。':'')+
     (!workDelivery.persisted?' 浏览器未能保存回执索引，请在刷新前完成核对。':'')
   $('deliveryRef').textContent=(context.root?nameOf(context.root)+' · ':'')+when(record.startedAt)+' · 提交尾号 '+record.requestId.slice(-8)
@@ -615,10 +621,11 @@ function settleDelivery(){
     if(record.id){selected=record.id;cur=null;lastHistory='';$('compose').hidden=true}
   }
   snapshotVersion=''
-  toast(record.status==='queued'?'已加入原会话队列，等待 Codex 读取':'Codex 已接收指令')
+  toast(record.desktop?(record.status==='queued'?'已交给原会话，等待桌面 Codex 接收':'原会话已接收指令'):record.status==='queued'?'已加入原会话队列，等待 Codex 读取':'Codex 已接收指令')
   if(['work','activity'].includes(activePage))void loadThreads().catch(()=>toast('指令已接收，记录暂未刷新，请稍后刷新。'))
 }
 function clearWorkSession(forget=false){
+  pickModel.clear()
   workOperation++;listEpoch++;reading++
   if(forget)workDelivery.logout();else workDelivery.bind(null)
   selected=null;cur=null;threads=[];cwd='';lastHistory='';snapshotVersion=''
@@ -662,6 +669,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void check
 window.addEventListener('online',()=>{void checkWorkDelivery(true)})
 function setBusy(b){
   pending=b
+  pickModel.work(cur,pending)
   for(const id of ['command','send','project','stop','mic'])$(id).disabled=b
   renderDelivery()
 }
@@ -674,6 +682,10 @@ $('compose').onsubmit=e=>{
   let submission
   try{submission=workSubmission({id:selected,cwd,text,thread:cur,modern})}
   catch(error){toast(error.message);return}
+  if(submission.payload.resume&&me.portal?.desktopDelivery)submission.payload.allowDesktop=true
+  const choice=$('workModel')
+  if(me.portal?.models&&choice.value&&!choice.disabled&&submission.route==='send'&&!submission.payload.expectedTurnId)
+    submission.payload.model=choice.value
   setBusy(true)
   handle(async()=>{
     try{

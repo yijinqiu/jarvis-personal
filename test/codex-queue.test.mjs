@@ -227,3 +227,48 @@ test('adding a project preserves ownership and cannot silently drop an existing 
   assert.equal(steered.id,ID)
   assert.equal(f.calls.filter(c=>c.method==='turn/start').length,1)
 })
+
+test('only an explicit exact same-writer refusal can transfer an idle turn to its original desktop',async t=>{
+  const opt={id:ID,text:'continue',resume:true,requestId:REQUEST,allowDesktop:true}
+  for(const kind of ['exact','timeout','other','changed','disabled','selected-model']){
+    const f=await fixture(t,(method,p,f)=>{
+      if(method==='model/list')return {data:[{model:'test-model',displayName:'Test model'}]}
+      if(method!=='thread/resume')return
+      if(kind==='timeout')throw Error('request timeout')
+      if(kind==='changed')f.turns.unshift({...f.turns[0],id:NEXT})
+      throw Error('Codex 请求失败：thread '+(kind==='other'?OTHER:ID)+' already has an active writer')
+    })
+    const request={...opt,allowDesktop:kind!=='disabled',...(kind==='selected-model'?{model:'test-model'}:{})}
+    if(kind==='exact'){
+      const result=await f.codex.send(request)
+      assert.equal(result.desktop,true)
+      assert.equal(result.queued,true)
+      assert.equal(f.queue.length,1)
+      assert.equal(f.queue[0].clientUserMessageId,REQUEST)
+      assert.equal(await f.codex.receivedTurn(ID,REQUEST),null)
+      f.queue.length=0
+      assert.equal(await f.codex.receivedTurn(ID,REQUEST),null)
+      f.turns.unshift({id:NEXT,items:[{type:'userMessage',clientId:OTHER}]})
+      assert.equal(await f.codex.receivedTurn(ID,REQUEST),null)
+      f.turns[0].items[0].clientId=REQUEST
+      assert.equal(await f.codex.receivedTurn(ID,REQUEST),NEXT)
+    }else{
+      await assert.rejects(f.codex.send(request),kind==='selected-model'?/无法远程更换模型/:/./)
+      assert.equal(f.queue.length,0)
+    }
+    assert.equal(f.calls.some(x=>x.method==='turn/start'||x.method==='thread/start'),false)
+  }
+})
+
+test('visible Codex models are validated, paginated, then forwarded to the selected original turn',async t=>{
+  const f=await fixture(t,(method,p)=>{
+    if(method==='model/list')return p.cursor?{data:[{id:'alt',model:'chosen',displayName:'Chosen'}]}:{
+      data:[{model:'default',hidden:false,isDefault:true},{model:'hidden',hidden:true},{model:'--invalid'}],nextCursor:'one'}
+  })
+  assert.deepEqual((await f.codex.models()).map(x=>x.id),['default','chosen'])
+  await assert.rejects(f.codex.send({id:ID,text:'check',resume:true,model:'hidden'}),/模型不可用/)
+  assert.equal(f.calls.some(c=>c.method==='thread/resume'),false)
+  await f.codex.send({id:ID,text:'check',resume:true,model:'chosen'})
+  for(const method of ['thread/resume','turn/start'])assert.equal(f.calls.find(c=>c.method===method).params.model,'chosen')
+  await assert.rejects(f.codex.send({id:ID,text:'test',expectedTurnId:NEXT,model:'chosen'}),/当前轮次/)
+})

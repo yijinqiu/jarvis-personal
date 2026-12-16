@@ -27,6 +27,8 @@ const threads=[
   {id:'two',title:'整理图标与色板',status:'notLoaded',lastEvent:'completed'},
 ].map(t=>({...t,cwd,updatedAt:Date.now()}))
 const makeCodex=()=>({
+  async models(){return [{id:'test-alpha',name:'Alpha',isDefault:true},{id:'test-beta',name:'Beta'}]},
+  async receivedTurn(id,requestId){return sent.some(s=>s.id===id&&s.requestId===requestId&&s.text==='pass to desktop')?'original-turn':null},
   async list(){return {mode:'managed',threads}},
   async statusOnly({anonymous}){return [{name:anonymous?'其他工作区':'未归入项目',active:1,updatedAt:Date.now()}]},
   async read(id){return {thread:threads.find(t=>t.id===id),items:[
@@ -34,7 +36,11 @@ const makeCodex=()=>({
     {type:'command',text:'node --test\n4 passed'},
     {type:'file',text:'styles.css\n+ padding: 12px;'},
     {type:'assistant',text:'测试项目的文件已就绪。可以在「项目文件」里查看。'}]}},
-  async send(input){sent.push(input);return {id:input.id||'one'}},
+  async send(input){
+    sent.push(input)
+    if(input.text==='pass to desktop')return {id:input.id,queued:true,desktop:true,submissionId:'mock-queue'}
+    return {id:input.id||'one'}
+  },
   async queue(input){sent.push({...input,queue:true});return {id:input.id,queued:true,submissionId:'test-submission'}},
   close(){}
 })
@@ -417,6 +423,7 @@ try{
     await phone.click('[data-filter=all]')
   }
   await phone.locator('#threads .item').first().click()
+  assert.ok(await phone.isDisabled('#workModel'))
   await phone.fill('#command','test input')
   await phone.click('#send')
   await phone.getByText('Codex 已接收指令',{exact:true}).waitFor()
@@ -431,11 +438,20 @@ try{
   threads[1].canResume=true
   await phone.click('#refresh')
   await phone.getByRole('button',{name:'继续原会话',exact:true}).waitFor({timeout:10000})
+  await phone.selectOption('#workModel','test-beta')
   await phone.fill('#command','continue this project')
   await phone.click('#send')
   await phone.locator('#deliveryTitle').filter({hasText:'指令已接收'}).waitFor({timeout:10000})
   assert.equal(sent[2].id,'two')
   assert.equal(sent[2].resume,true)
+  assert.equal(sent[2].model,'test-beta')
+  await phone.selectOption('#workModel','')
+  await phone.fill('#command','pass to desktop')
+  await phone.click('#send')
+  await phone.locator('#deliveryTitle').filter({hasText:'原会话已接收'}).waitFor({timeout:12000})
+  assert.equal(sent[3].allowDesktop,true)
+  assert.equal(sent[3].model,undefined)
+  assert.equal(sent.length,4)
   assert.equal(await phone.locator('nav [data-page=files]').count(),0)
   await phone.click('#projectFiles')
   await phone.getByText('notes.txt',{exact:true}).click()

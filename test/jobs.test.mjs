@@ -169,3 +169,38 @@ test('changed project access and delayed clears do not cancel unrelated jobs',as
   assert.equal(f.jobs.status('a').status,'running')
   f.jobs.clear()
 })
+
+test('desktop receipts become accepted only after the correct client ID appears in the original turn',async t=>{
+  const f=setup(t)
+  let now=Date.now(),checks=0
+  const d=new Delivery(f.root,()=>now)
+  const requestId=randomUUID(),b={requestId,async:true,id:'original',resume:true,allowDesktop:true,text:'continue'}
+  const read={op:'status',requestId}
+  d.dispatch('me','send',b,async()=>({id:b.id,desktop:true,queued:true,submissionId:'one'}))
+  await tick()
+  const check=async(id,key)=>{assert.equal(id,b.id);assert.equal(key,requestId);return ++checks>1?'next':null}
+  assert.equal((await d.confirm('other','send',read,check)).status,'missing')
+  const queued=await d.confirm('me','send',read,check)
+  assert.equal(queued.desktop,true)
+  assert.equal(queued.status,'queued')
+  assert.equal((await d.confirm('me','send',read,check)).status,'queued')
+  assert.equal(checks,1)
+  now+=2100
+  const final=await d.confirm('me','send',read,check)
+  assert.equal(final.status,'accepted')
+  assert.equal(final.turnId,'next')
+  assert.deepEqual(new Delivery(f.root).dispatch('me','send',read),final)
+  assert.throws(()=>d.dispatch('me','send',{...b,model:'m'},()=>{}),{status:409})
+})
+
+test('home passes the selected model by argument and protects it from duplicate request drift',async t=>{
+  const f=setup(t),waiting=f.wait()
+  const b={text:'检查',model:'test-model',requestId:randomUUID()}
+  f.jobs.start(b,'a',f.roots)
+  const child=await waiting
+  assert.equal(child.args[child.args.indexOf('--model')+1],b.model)
+  assert.equal(f.jobs.status('a').model,b.model)
+  assert.throws(()=>f.jobs.start({...b,model:'different'},'a',f.roots),{status:409})
+  assert.throws(()=>f.jobs.start({...b,model:'--invalid'},'a',f.roots))
+  child.finish('done')
+})

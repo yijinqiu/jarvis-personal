@@ -1,4 +1,4 @@
-# 贾维斯 0.6.0 · macOS 主程序与桌面协议
+# 贾维斯 0.6.1 · macOS 主程序与桌面协议
 
 正式应用为 `build/贾维斯.app`，最低 macOS 14。主程序标识为 `com.jarvis.personal.mac`。[MacWindow.swift](MacWindow.swift) 与 [JarvisHost.swift](JarvisHost.swift) 编译进同一可执行文件。主程序自己检查 macOS 隐私授权（TCC）、采集屏幕、编码 H.264 并处理键鼠。正式应用无需额外启动 JarvisHost。
 

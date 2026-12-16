@@ -1,4 +1,4 @@
-# 贾维斯 0.6.0 · 自建中继
+# 贾维斯 0.6.1 · 自建中继
 
 请先在源码根目录运行 `python3 tools/configure.py your-relay.example.org`，把参数替换成自己的域名。进入 `build/configured/` 后，使用其中的配置、源码和构建脚本完成下面的操作。原仓库中的域名仅作示例。只修改 Nginx 会导致主机来源校验、SSH 连接、设备授权和客户端入口不一致。
 

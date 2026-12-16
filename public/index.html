@@ -92,6 +92,7 @@
           <div id="jobBar" hidden>
             <label for="jobScope"><span id="jobLabel">可检查和修改</span></label>
             <select id="jobScope" aria-label="临时任务执行范围"></select>
+            <label id="homeModelField" class="homeModelField" hidden><select id="homeModel" aria-label="临时任务模型" disabled><option value="">默认模型</option></select></label>
           </div>
           <div id="targetOptions" class="quickPresets" hidden></div>
           <div class="quickPresets" id="chatPresets">
@@ -173,6 +174,10 @@
           <div id="history" class="scroll"></div>
           <form id="compose" hidden>
             <div class="hint" id="notice"></div>
+            <div id="workModelField" class="workModelField" hidden>
+              <label for="workModel">模型</label><select id="workModel" aria-label="工作台任务模型" aria-describedby="workModelHint" disabled><option value="">默认模型</option></select>
+              <small id="workModelHint" hidden></small>
+            </div>
             <div class="inputBox"><textarea id="command" rows="3" maxlength="16000" placeholder="向 Codex 下达指令…" aria-label="任务指令" required></textarea>
               <div id="voiceNote" hidden></div>
               <div class="row"><button type="button" id="mic" class="talk" title="按住说话" aria-label="语音输入"><i data-icon="mic"></i>按住说话</button>

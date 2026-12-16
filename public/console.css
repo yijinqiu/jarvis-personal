@@ -353,6 +353,11 @@
   color:var(--mint);font:15px/1.2 var(--px);min-height:36px;margin:0;padding:5px 7px;
   background:#111634;border:1px solid #52598a
 }
+#jobBar .homeModelField{flex:1;min-width:0}
+#jobBar .homeModelField:before{display:none}
+#jobBar .homeModelField select{width:100%}
+@media(max-width:540px){#jobBar:has(.homeModelField:not([hidden]))>label[for=jobScope]{display:none}}
+#jobBar:has(.homeModelField:not([hidden]))>#jobScope{flex:1.25;width:0}
 #quickMessages .jobDetails{grid-column:2;color:var(--gold);font:14px/1.6 var(--px);white-space:normal}
 .jobDetails summary{cursor:pointer;padding:4px 0}
 .jobDetails ol{margin:5px 0 0;padding-left:21px;color:#cad8fb;font:14px/1.6 var(--ui)}

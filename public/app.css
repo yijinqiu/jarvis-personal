@@ -207,6 +207,10 @@ summary::marker{color:var(--purple)}
 pre,#editor{font:14px/1.65 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 pre{padding:12px 16px;margin:0;background:var(--bg);color:#c6ebef}
 #compose{padding-top:6px}
+.workModelField{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:3px 9px;margin-bottom:7px;min-width:0}
+.workModelField label{color:var(--dim);font:14px var(--px)}
+.workModelField select{justify-self:start;width:min(100%,300px);min-height:32px;padding:4px 8px;font-size:16px;color:var(--mint);background:#111634;overflow:hidden;text-overflow:ellipsis}
+.workModelField small{grid-column:1/-1;font-size:12px;line-height:1.35;overflow-wrap:anywhere}
 .deliveryStatus{padding:12px 18px;border:1px solid var(--mint,#74f9dc);background:#171d29;flex-shrink:0}
 .deliveryStatus b{color:#a5f5df;font-size:14px}
 .deliveryStatus p{margin:6px 0;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}

@@ -166,6 +166,7 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
     $('ask').disabled=value
     $('speak').disabled=value
     $('jobScope').disabled=value
+    if(account()?.portal?.models)$('homeModel').disabled=value||$('homeModel').dataset.ready!=='true'
     for(const b of document.querySelectorAll('#chatTargets button'))b.disabled=value
     for(const b of document.querySelectorAll('[data-ask]'))b.disabled=value
     for(const b of document.querySelectorAll('#targetOptions [data-command]'))b.disabled=value
@@ -305,7 +306,7 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
       let answer=local
       if(!answer){
         if(!account()?.portal)throw Error('请先在 Mac 上退出并重新打开新版贾维斯。')
-        if(route.target==='mac'&&!account().portal.pad)throw Error('请先将 Mac mini 主程序更新到 0.6.0。')
+        if(route.target==='mac'&&!account().portal.pad)throw Error('请先将 Mac mini 主程序更新到 0.6.1。')
         const payload=route.target==='mac'?{text:route.text,mode:'mac'}:{text,mode:'chat',history}
         answer=account().portal.agent?await jobs.ask(payload,loading):await api('answer',payload)
         if(!answer)return

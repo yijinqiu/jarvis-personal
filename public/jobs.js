@@ -99,7 +99,8 @@ export function homeJobs({$,api,account,txt,el,button,scroll,wait,toast}){
     const requestId=crypto.randomUUID()
     const selected=scope()
     if(selected&&!account().roots.includes(selected))throw Error('授权已变化，请重新选择项目。')
-    const payload={mode:input.mode,text:input.text,scope:selected,background:true,requestId}
+    const model=account()?.portal?.models===true?$('homeModel')?.value:''
+    const payload={mode:input.mode,text:input.text,scope:selected,background:true,requestId,...(model?{model}:{})}
     let answer
     try{answer=await api('answer',payload)}
     catch(e){
@@ -124,6 +125,11 @@ export function homeJobs({$,api,account,txt,el,button,scroll,wait,toast}){
       if(n!==generation||j.status==='missing')return
       scope()
       $('jobScope').value=j.scope||''
+      if(account()?.portal?.models===true){
+        const select=$('homeModel'),model=typeof j.model==='string'?j.model:''
+        if(select.dataset.ready!=='true')select.dataset.restoreModel=model
+        else select.value=Array.from(select.options).some(option=>option.value===model)?model:''
+      }
       txt('mine',j.question)
       await follow(j,txt('waiting','正在恢复任务进度…'))
     }catch{if(n===generation)toast('暂时无法核对上次任务，恢复连接后请刷新。')}
