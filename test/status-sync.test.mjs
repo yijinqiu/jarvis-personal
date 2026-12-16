@@ -54,6 +54,7 @@ async function fixture(t, { entries = [], mode = 'managed', status = 'notLoaded'
       return { data: [structuredClone(thread), { ...structuredClone(thread), id: OUTSIDE, cwd: other }], nextCursor: null };
     }
     if (method === 'thread/read') return { thread: structuredClone(thread) };
+    if (method === 'thread/queue/list') return { data: [], nextCursor: null };
     if (method === 'thread/turns/list') return { data: structuredClone(turns), nextCursor: null };
     throw Error(`测试禁止操作真实任务：${method}`);
   } };
@@ -93,7 +94,7 @@ test('未加载和非持有空闲会话显示新近外部执行，投影 started
     for (const thread of await inspect(f)) assertExternal(thread, true);
     await assert.rejects(f.codex.send({ id: ID, text: '仅合成测试，不可执行', expectedTurnId: TURN }));
     await assert.rejects(f.codex.interrupt({ id: ID, expectedTurnId: TURN }));
-    assert.ok(f.calls.every(call => ['thread/list', 'thread/read', 'thread/turns/list'].includes(call.method)));
+    assert.ok(f.calls.every(call => ['thread/list', 'thread/read', 'thread/turns/list', 'thread/queue/list'].includes(call.method)));
   }
 });
 
@@ -157,7 +158,7 @@ test('合成外部任务状态不解锁控制，不启动恢复或新轮次', as
     assert.equal(thread.canSteer, false);
     await assert.rejects(f.codex.send({ id: ID, text: '不可执行的合成输入', expectedTurnId: TURN }));
     await assert.rejects(f.codex.interrupt({ id: ID, expectedTurnId: TURN }));
-    assert.ok(f.calls.every(call => ['thread/list', 'thread/read', 'thread/turns/list'].includes(call.method)));
+    assert.ok(f.calls.every(call => ['thread/list', 'thread/read', 'thread/turns/list', 'thread/queue/list'].includes(call.method)));
   }
 });
 

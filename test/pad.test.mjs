@@ -180,7 +180,7 @@ function appFixture(t){
 
 test('真实 HTTP 处理器显式分流 pad/mac，不绑定端口、不启动模型或执行真实动作',async t=>{
   const f=appFixture(t),send=(who,op,rest={})=>f.post(who,'answer',{mode:'pad',op,...rest})
-  const me=await f.post('manager','me');assert.equal(me.data.portal.pad,true);assert.equal(me.data.portal.version,5)
+  const me=await f.post('manager','me');assert.equal(me.data.portal.pad,true);assert.equal(me.data.portal.version,6)
   assert.equal((await send('ipad','poll',{platform:'iPad'})).status,200)
   const target=(await send('manager','list')).data.targets[0].id
   assert.equal((await send('phone','send',{target,text:'打开米家'})).status,403)

@@ -26,6 +26,7 @@ authorized_keys
 *.sqlite*
 *.db
 devices.json
+delivery-v1.json*
 house.json
 lan-lights.json
 JarvisControl/

@@ -7,6 +7,7 @@ export const catalog=[
 
 import {bindVoice,compactDraft} from './voice.js'
 import {padControls} from './pad.js'
+import {homeJobs} from './jobs.js'
 
 // Keep these links within the iOS shell's PrivateOrigin.applicationURL allowlist.
 // The other apps use Shortcuts set up by the owner, never a supplied URL or input.
@@ -164,11 +165,14 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
     busy=value;normal()
     $('ask').disabled=value
     $('speak').disabled=value
+    $('jobScope').disabled=value
+    for(const b of document.querySelectorAll('#chatTargets button'))b.disabled=value
     for(const b of document.querySelectorAll('[data-ask]'))b.disabled=value
     for(const b of document.querySelectorAll('#targetOptions [data-command]'))b.disabled=value
   }
   function reset(cancel=false){
-    if(cancel&&busy)api('cancel-answer').catch(()=>{})
+    if(cancel&&busy&&!account()?.portal?.agent)api('cancel-answer').catch(()=>{})
+    jobs.reset()
     if(cancel){pad.reset();selectTarget('auto')}
     epoch++;history=[];wait(false);log.replaceChildren();draft.value='';resize()
     $('quick').classList.remove('talking')
@@ -221,11 +225,13 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
     }
     return link
   }
+  const jobs=homeJobs({$,api,account,txt,el,button,scroll,wait,toast})
   const pad=padControls({$,el,button,api,account,platform,toast,scroll,
     resolve:text=>padReply(text,prefs().shortcuts,true),
     linkFor:a=>a.mobile?mobileLink(a.mobile):a.map?mapLink(a.map):shortcutLink(a.shortcut)})
   function selectTarget(target){
     selectedTarget=target
+    jobs.target(target)
     const seq=++selectionId
     const hint=$('targetHint'),options=$('targetOptions')
     for(const b of document.querySelectorAll('#chatTargets [data-target]'))
@@ -233,7 +239,7 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
     $('chatPresets').hidden=target!=='auto'
     hint.hidden=options.hidden=target==='auto'
     hint.replaceChildren();options.replaceChildren()
-    draft.placeholder=account()?.portal?'问贾维斯，或输入指令…':'重启 Mac 上的贾维斯后可问答'
+    draft.placeholder=account()?.portal?.agent?'问问题，或让我检查、修复并复测…':account()?.portal?'问贾维斯，或输入指令…':'请在 Mac 上重启贾维斯'
     if(target==='auto')return
     function preset(command){
       const b=button(command,'',()=>submit(command,true))
@@ -241,7 +247,7 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
       options.append(b)
     }
     if(target==='mac'){
-      hint.textContent='在 Mac mini 上执行 · 发送后请核对并确认'
+      hint.textContent=account()?.portal?.agent?'应用控制需确认，项目排查直接执行':'在 Mac mini 上执行 · 发送后请核对并确认'
       draft.placeholder='例如，音量调到 30%'
       preset('暂停音乐');preset('打开备忘录')
       options.append(button('更多操作','',()=>$('macApps').click()))
@@ -299,8 +305,10 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
       let answer=local
       if(!answer){
         if(!account()?.portal)throw Error('请先在 Mac 上退出并重新打开新版贾维斯。')
-        if(route.target==='mac'&&!account().portal.pad)throw Error('请先将 Mac mini 主程序更新到 0.5.0。')
-        answer=await api('answer',route.target==='mac'?{text:route.text,mode:'mac'}:{text,mode:'chat',history})
+        if(route.target==='mac'&&!account().portal.pad)throw Error('请先将 Mac mini 主程序更新到 0.6.0。')
+        const payload=route.target==='mac'?{text:route.text,mode:'mac'}:{text,mode:'chat',history}
+        answer=account().portal.agent?await jobs.ask(payload,loading):await api('answer',payload)
+        if(!answer)return
         if(answer.house&&account()?.portal?.version<5&&!account().portal.house.configured){
           answer.text='可以在 iPhone 或 iPad 上绑定米家场景。要直接查询兼容灯具的状态，请在 Mac 开启新版贾维斯并添加灯具。'
         }
@@ -350,9 +358,17 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
   $('quickForm').onsubmit=e=>{e.preventDefault();submit(draft.value)}
   draft.oninput=resize
   draft.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();submit(draft.value)}}
-  $('resetChat').onclick=()=>{
-    if((log.childElementCount||draft.value)&&!confirm('清空临时对话和草稿？'))return
-    reset(true);toast('已新建空白对话')
+  $('resetChat').onclick=async()=>{
+    const n=epoch
+    if(busy&&!jobs.active()&&account()?.portal?.agent&&selectedTarget!=='pad')return toast('正在核对请求，请稍后再清空。')
+    if((log.childElementCount||draft.value||busy)&&!confirm(jobs.active()||busy?'停止当前请求并清空对话？已写入的改动会保留。':'清空临时对话和草稿？'))return
+    $('resetChat').disabled=true;wait(true)
+    try{
+      await jobs.clear()
+      if(epoch===n){reset(true);toast('已新建空白对话')}
+    }catch{
+      if(epoch===n){wait(jobs.active());toast('清空未确认，请核对连接后再试。')}
+    }finally{$('resetChat').disabled=false}
   }
   function expand(wide){
     $('home').classList.toggle('focusChat',wide)
@@ -446,6 +462,7 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
     $('macApps').hidden=!(account()?.portal?.version>=5)
     pad.start();selectTarget('auto')
     reset()
+    void jobs.restore()
     $('quickVoice').hidden=true
     $('voiceNote').hidden=true
   }
@@ -530,5 +547,5 @@ export function controls({$,el,button,api,toast,popup,account,prefs,savePrefs,pr
       await api('house',{clear:true});await refresh()
     }))
   }
-  return {mount,stopVoice,close,devices,homeSetup,lanSetup}
+  return {mount,stopVoice,close,devices,homeSetup,lanSetup,syncScope:jobs.scope}
 }

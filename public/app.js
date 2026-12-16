@@ -2,6 +2,7 @@ import {approvals} from './approval.js'
 import {catalog,controls} from './console.js'
 import {mountDesktop} from './desktop.js'
 import {art,icon,tileArt} from './pixel.js'
+import {WorkDelivery,workSubmission} from './delivery.js'
 const $=id=>document.getElementById(id)
 const button=(txt,cls,cb)=>{const b=el('button',txt,cls);b.onclick=()=>handle(cb);return b}
 function el(tag,txt='',cls=''){const e=document.createElement(tag);e.textContent=txt;e.className=cls;return e}
@@ -45,7 +46,8 @@ function store(action,value){
 async function request(path,data={},auth=false){
   const upload=data instanceof File
   const pad=path==='answer'&&data?.mode==='pad'
-  const resp=await fetch(basePath+'api/'+path,{method:'POST',credentials:'omit',redirect:'error',keepalive:pad&&data.op==='respond'&&data.status==='opened',headers:{'X-Jarvis':'1','Content-Type':upload?'application/octet-stream':'application/json',...(auth?{Authorization:'Bearer '+token}:{})},body:upload?data:JSON.stringify(data),signal:AbortSignal.timeout(pad||['me','challenge','login'].includes(path)?10000:60000)})
+  const workReceipt=['send','queue'].includes(path)&&(data?.async===true||data?.op==='status')
+  const resp=await fetch(basePath+'api/'+path,{method:'POST',credentials:'omit',redirect:'error',keepalive:pad&&data.op==='respond'&&data.status==='opened',headers:{'X-Jarvis':'1','Content-Type':upload?'application/octet-stream':'application/json',...(auth?{Authorization:'Bearer '+token}:{})},body:upload?data:JSON.stringify(data),signal:AbortSignal.timeout(pad||workReceipt||path==='answer'&&(data.mode==='job'||data.background)||['me','challenge','login'].includes(path)?10000:60000)})
   if(resp.ok&&path==='download')return resp.blob()
   const out=await resp.json().catch(()=>{throw Object.assign(Error(resp.status===429?'请求过于频繁，请稍候重试。':'暂时无法连接 Mac mini，请检查连接。'),{status:resp.status})})
   if(!resp.ok)throw Object.assign(Error(out.error),{status:resp.status})
@@ -82,6 +84,7 @@ async function api(path,data){
   }
 }
 function gate(note){
+  clearWorkSession()
   consoleUI.close();desktop?.stop();token=null;me=null
   clearTimeout(bootTimer);retrying=false
   if($('custom').open)$('custom').close()
@@ -202,6 +205,9 @@ async function enter(){
   show(me.admin?(me.roots.length?'activity':'settings'):(deepRemote||desktopClient?'remote':'home'))
 }
 let threads=[],selected=null,filter='all',mode='none',cwd='',cur=null,lastHistory='',pending=false
+const workDelivery=new WorkDelivery({api,namespace:'jarvis-work-delivery:'+basePath+':',
+  storage:{getItem:key=>sessionStorage.getItem(key),setItem:(key,value)=>sessionStorage.setItem(key,value),removeItem:key=>sessionStorage.removeItem(key)},
+  onChange:()=>{renderDelivery();queueMicrotask(settleDelivery)}})
 const nameOf=path=>me.projects.find(p=>p.cwd===path)?.name||path?.split('/').pop()||''
 function online(ok){
   document.body.classList.toggle('lost',!ok)
@@ -219,6 +225,7 @@ async function syncMe(){
     $('activityList').replaceChildren();activityKey=''
   }
   me=host;online(true)
+  consoleUI.syncScope()
   $('approveDevice').hidden=!me.portal?.canApprove
   $('device').textContent=me.name
   if(changed){
@@ -241,6 +248,8 @@ async function syncMe(){
       renderHome()
     }
   }
+  workDelivery.bind(me.id)
+  renderDelivery()
   desktop?.update(me.desktop)
   consoleUI.devices($('remoteCheck'),me.desktop)
   if($('settingsCheck'))consoleUI.devices($('settingsCheck'),me.desktop)
@@ -495,6 +504,7 @@ async function choose(id,open=true,globalView=false){
   $('compose').hidden=mode==='readonly-history'
   $('notice').textContent='工作区内可写 · 自动拒绝提权请求'
   $('send').textContent='开始任务';$('stop').hidden=true
+  renderDelivery()
   if(open)$('command').focus()
 }
 async function readThread(id){
@@ -510,10 +520,13 @@ async function readThread(id){
   $('threadName').textContent=t.title
   $('taskState').textContent=status(t)
   $('taskState').className='tag '+t.status
-  $('notice').textContent=t.inferred&&isRunning(t)?'根据 Mac 近期活动判断。留言进入原会话队列，等待桌面 Codex 读取。':t.canSteer?'追加到当前执行，沿用原任务权限。':t.canSend?'继续此会话，在已授权的工作区内执行。':'仅给原会话排队。原 Codex 读取后才会执行，沿用原会话权限。'
-  $('send').textContent=t.canSteer?'追加指令':t.canSend?'发送':'排队留言'
+  const resume=me.portal?.delivery&&t.canResume===true&&!t.canSteer
+  $('notice').textContent=(t.canSteer?'追加到当前执行，沿用原任务权限。':resume?'继续原会话，在已授权工作区恢复后追加这条指令。':t.canSend?'继续此会话，在已授权的工作区内执行。':t.inferred&&isRunning(t)?'根据 Mac 近期活动判断。留言进入原会话队列，等待桌面 Codex 读取。':'仅给原会话排队。原 Codex 读取后才会执行，沿用原会话权限。')+
+    (Number.isSafeInteger(t.queueCount)&&t.queueCount>=0?' 当前队列 '+t.queueCount+' 条。':'')
+  $('send').textContent=t.canSteer?'追加指令':resume?'继续原会话':t.canSend?'发送':'排队留言'
   $('stop').hidden=!t.canSteer
   $('compose').hidden=false
+  renderDelivery()
   const key=JSON.stringify(items)
   if(key!==lastHistory){
     const h=$('history'),atEnd=!lastHistory||h.scrollHeight-h.scrollTop-h.clientHeight<70
@@ -552,39 +565,135 @@ document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{
   filter=b.dataset.filter
   document.querySelectorAll('[data-filter]').forEach(n=>n.classList.toggle('on',n===b));displayThreads()
 })
+let workOperation=0
+function deliveryContext(record){
+  const thread=threads.find(t=>t.id===(record.id||record.sourceId))
+  const root=record.cwd||thread?.cwd
+  return {root:root&&me?.roots.includes(root)?root:null,id:record.id||record.sourceId}
+}
+function renderDelivery(){
+  const record=workDelivery.record,visible=me&&record?.owner===me.id
+  $('deliveryStatus').hidden=!visible
+  $('send').disabled=pending||workDelivery.blocked
+  if(!visible){
+    for(const id of ['deliveryTitle','deliveryText','deliveryRef'])$(id).textContent=''
+    return
+  }
+  const context=deliveryContext(record),known=['accepted','queued','failed'].includes(record.status)
+  const canQuery=record.modern&&me.portal?.delivery&&!known
+  const messages={
+    pending:['正在确认送达','Mac 正在确认这条指令，请勿重复发送。'],
+    accepted:['指令已接收','Codex 已接收指令，执行结果请查看会话。'],
+    queued:['已加入原会话队列','等待原 Codex 读取后执行，可查看会话中的队列数量。'],
+    failed:['本次提交失败','尚未确认成功，请查看原因后处理。'],
+    uncertain:['送达结果待核对',canQuery?'连接中断或回执无法确认，正在查询，请勿重复发送。':'当前主机无法查询回执，请先在原会话和队列核对。'],
+    missing:['暂未找到回执','没有回执不代表没有执行。请先在原会话和队列核对，勿重复发送。']
+  }
+  const [title,message]=messages[record.status]
+  $('deliveryTitle').textContent=title
+  $('deliveryText').textContent=message+(context.root&&record.error?' '+record.error:'')+
+    (record.text===null?' 本页已刷新，原稿未保存在浏览器。':!known||record.status==='failed'?' 原稿仍在本页，刷新前可复制保留。':'')+
+    (!workDelivery.persisted?' 浏览器未能保存回执索引，请在刷新前完成核对。':'')
+  $('deliveryRef').textContent=(context.root?nameOf(context.root)+' · ':'')+when(record.startedAt)+' · 提交尾号 '+record.requestId.slice(-8)
+  $('deliveryCheck').hidden=!canQuery;$('deliveryCheck').disabled=workDelivery.busy
+  $('deliveryCheck').textContent=workDelivery.busy?'查询中…':'查询回执'
+  $('deliveryRestore').hidden=!context.root
+  $('deliveryRestore').disabled=pending
+  $('deliveryRestore').textContent=known&&record.status!=='failed'||record.text===null?'查看会话':'查看原稿'
+  $('deliveryCopy').hidden=!context.root||typeof record.text!=='string'
+  $('deliveryUnlock').hidden=!['uncertain','missing'].includes(record.status)
+  $('deliveryUnlock').disabled=workDelivery.busy||pending
+  $('deliveryDismiss').hidden=!known
+}
+function settleDelivery(){
+  const record=workDelivery.record
+  if(pending||!me||record?.owner!==me.id||record.handled||!['accepted','queued'].includes(record.status))return
+  workDelivery.handled()
+  const context=deliveryContext(record)
+  if(context.root===cwd&&selected===record.sourceId){
+    if(typeof record.text==='string'&&$('command').value.trim()===record.text.trim())$('command').value=''
+    if(record.id){selected=record.id;cur=null;lastHistory='';$('compose').hidden=true}
+  }
+  snapshotVersion=''
+  toast(record.status==='queued'?'已加入原会话队列，等待 Codex 读取':'Codex 已接收指令')
+  if(['work','activity'].includes(activePage))void loadThreads().catch(()=>toast('指令已接收，记录暂未刷新，请稍后刷新。'))
+}
+function clearWorkSession(forget=false){
+  workOperation++;listEpoch++;reading++
+  if(forget)workDelivery.logout();else workDelivery.bind(null)
+  selected=null;cur=null;threads=[];cwd='';lastHistory='';snapshotVersion=''
+  $('command').value='';$('history').replaceChildren();$('threads').replaceChildren();$('compose').hidden=true
+  $('project').replaceChildren();$('threadName').textContent='项目动态';$('taskState').textContent='';$('notice').textContent=''
+  $('voiceNote').hidden=true;$('voiceNote').replaceChildren()
+  setBusy(false)
+}
+async function checkWorkDelivery(force=false){
+  if(!me||document.hidden||!me.portal?.delivery)return
+  await workDelivery.check(force)
+  settleDelivery()
+}
+$('deliveryCheck').onclick=()=>handle(()=>checkWorkDelivery(true))
+$('deliveryCopy').onclick=()=>handle(async()=>{
+  const record=workDelivery.record
+  if(record?.owner!==me?.id||typeof record.text!=='string'||!deliveryContext(record).root)return
+  await navigator.clipboard.writeText(record.text);toast('已复制原稿')
+})
+$('deliveryRestore').onclick=()=>handle(async()=>{
+  const record=workDelivery.record,context=record&&deliveryContext(record),owner=me?.id
+  if(pending||record?.owner!==owner||!context?.root)return
+  if($('command').value.trim()&&$('command').value.trim()!==record.text?.trim()&&!confirm('替换当前未发送的草稿？'))return
+  $('command').value='';cwd=context.root;$('project').value=cwd;selected=null
+  await choose(context.id||'',true)
+  if(me?.id!==owner||workDelivery.record!==record)return
+  if(!['accepted','queued'].includes(record.status)&&typeof record.text==='string')$('command').value=record.text
+  renderDelivery()
+})
+$('deliveryUnlock').onclick=()=>{
+  const record=workDelivery.record
+  if(pending||workDelivery.busy||record?.owner!==me?.id||!['uncertain','missing'].includes(record.status))return
+  if(!confirm('请先在 Codex 原会话和队列核对是否已收到。解除锁定后再次发送可能重复执行。确认已核对？'))return
+  workDelivery.forget();renderDelivery()
+}
+$('deliveryDismiss').onclick=()=>{
+  if(!workDelivery.blocked)workDelivery.forget()
+}
+setInterval(()=>{void checkWorkDelivery()},2000)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkWorkDelivery()})
+window.addEventListener('online',()=>{void checkWorkDelivery(true)})
 function setBusy(b){
   pending=b
   for(const id of ['command','send','project','stop','mic'])$(id).disabled=b
+  renderDelivery()
 }
 $('compose').onsubmit=e=>{
   e.preventDefault()
   const text=$('command').value.trim()
-  if(!text||pending||selected===null||(selected&&!cur))return
+  if(!text||pending||workDelivery.blocked||selected===null||(selected&&!cur))return
   consoleUI.stopVoice();$('voiceNote').hidden=true
-  const queue=selected&&!cur.canSend&&!cur.canSteer
+  const modern=me.portal?.delivery===true,operation=++workOperation
+  let submission
+  try{submission=workSubmission({id:selected,cwd,text,thread:cur,modern})}
+  catch(error){toast(error.message);return}
   setBusy(true)
   handle(async()=>{
     try{
-      const result=await api(queue?'queue':'send',{...(selected?{id:selected}:{cwd}),text,expectedTurnId:cur?.canSteer?cur.turnId:undefined})
-      $('command').value=''
-      selected=result.id;cur=null;lastHistory='';$('compose').hidden=true
-      toast(queue?'已加入原会话队列，等待 Codex 读取':'Codex 已接收指令')
-    }finally{setBusy(false)}
-    await loadThreads()
+      await workDelivery.submit({...submission,cwd,title:cur?.title||nameOf(cwd),modern})
+    }finally{if(operation===workOperation){setBusy(false);settleDelivery()}}
   })
 }
 $('command').onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.isComposing){e.preventDefault();$('compose').requestSubmit()}}
 $('stop').onclick=()=>handle(async()=>{
   if(!cur?.canSteer||pending||!confirm('请求停止当前执行？'))return
+  const operation=++workOperation,owner=me.id
   setBusy(true)
-  try{await api('interrupt',{id:cur.id,expectedTurnId:cur.turnId});toast('已请求停止')}
-  finally{setBusy(false)}
-  await loadThreads()
+  try{await api('interrupt',{id:cur.id,expectedTurnId:cur.turnId});if(owner===me?.id&&operation===workOperation)toast('已请求停止')}
+  finally{if(operation===workOperation)setBusy(false)}
+  if(owner===me?.id&&operation===workOperation)await loadThreads()
 })
 let directory='',file='',original='',revision='',url='',fileCall=0,openedProject=''
 function dirty(){return revision&&original!==$('editor').value}
 function discard(){return !dirty()||confirm('放弃尚未保存的文件修改？')}
-window.onbeforeunload=e=>{if(dirty()||$('command').value||$('question').value){e.preventDefault();e.returnValue=true}}
+window.onbeforeunload=e=>{if(dirty()||$('command').value||$('question').value||(workDelivery.record?.text&&!['accepted','queued'].includes(workDelivery.record.status))){e.preventDefault();e.returnValue=true}}
 function clearFile(){
   fileCall++;file='';original='';revision=''
   if(url)URL.revokeObjectURL(url);url=''
@@ -1129,7 +1238,7 @@ function renderSettings(){
     panel('已授权项目',me.roots.map(nameOf).join('、')||'请在 Mac 上选择项目')
     panel('解除配对','再次使用时需重新授权。').append(button('解除此设备配对','danger',async()=>{
       if(!confirm('解除本机配对？'))return
-      await api('logout');await store('clear');location.reload()
+      await api('logout');clearWorkSession(true);await store('clear');location.reload()
     }))
   }
   const permissions=panel('远程桌面权限',me.admin?'本机开关和系统权限分别检查。录屏生效后可查看，辅助功能生效后可控制。':'连接后先查看，点击「开启控制」再操作 Mac。')

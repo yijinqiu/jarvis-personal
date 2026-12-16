@@ -89,6 +89,10 @@
             <button type="button" data-target="pad" aria-pressed="false"><i class="padGlyph" aria-hidden="true"></i>iPad</button>
           </div>
           <div id="targetHint" role="status" hidden></div>
+          <div id="jobBar" hidden>
+            <label for="jobScope"><span id="jobLabel">可检查和修改</span></label>
+            <select id="jobScope" aria-label="临时任务执行范围"></select>
+          </div>
           <div id="targetOptions" class="quickPresets" hidden></div>
           <div class="quickPresets" id="chatPresets">
             <button type="button" data-ask="哪些灯还开着？"><i data-icon="bulb"></i>查灯光</button>
@@ -143,6 +147,14 @@
     </section>
     <section class="page" id="work">
       <div id="emptyActivity" hidden></div>
+      <div id="deliveryStatus" class="deliveryStatus" role="status" aria-live="polite" hidden>
+        <div><b id="deliveryTitle"></b><p id="deliveryText"></p><small id="deliveryRef"></small></div>
+        <div class="row deliveryActions">
+          <button type="button" id="deliveryCheck">查询回执</button><button type="button" id="deliveryRestore">查看原稿</button>
+          <button type="button" id="deliveryCopy">复制原稿</button><button type="button" id="deliveryUnlock">已核对，解除锁定</button>
+          <button type="button" id="deliveryDismiss">收起回执</button>
+        </div>
+      </div>
       <div id="empty" class="placeholder" hidden>
         <div class="art" data-scene="gate"></div>
         <h2>选择要接入的项目</h2><p>授权后，可以查看项目会话、发送任务和编辑文件。</p><button class="main" id="pick">选择项目</button>

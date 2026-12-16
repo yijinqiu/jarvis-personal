@@ -12,12 +12,14 @@ import {House} from './house.mjs'
 import {MacActions} from './mac-actions.mjs'
 import {LanLights} from './lan-lights.mjs'
 import {Pad} from './pad.mjs'
+import {Delivery} from './delivery.mjs'
+import {Jobs} from './jobs.mjs'
 
 export const relayOrigin='https://relay.example.com'
 export const relayPath='/jarvis/'
 export const relayURL=relayOrigin+relayPath
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.png':'image/png','.webmanifest':'application/manifest+json','.woff2':'font/woff2'}
-const assets=new Set(['index.html','app.css','app.js','pixel.js','voice.js','voice.css','console.css','console.js','approval.js','pad.js','fonts/pixel.woff2','desktop.js','manifest.webmanifest','sw.js','icon-192.png','icon-512.png','touch.png'])
+const assets=new Set(['index.html','app.css','app.js','pixel.js','voice.js','voice.css','console.css','console.js','approval.js','pad.js','delivery.js','jobs.js','fonts/pixel.woff2','desktop.js','manifest.webmanifest','sw.js','icon-192.png','icon-512.png','touch.png'])
 async function body(req,binary=false,max=(binary?32:7)*1024*1024) {
   const chunks=[]
   let total=0
@@ -33,8 +35,9 @@ async function body(req,binary=false,max=(binary?32:7)*1024*1024) {
 
 export function createApp({state,root,projects,makeCodex,desktop,origin='',adminOrigin,network,
   macActions=new MacActions(),lan=new LanLights(state),tunnel,relayOnly=false,
-  assistant=new Assistant(),speech=new Speech(),house=new House(state)}) {
+  assistant=new Assistant(),jobs=assistant instanceof Assistant?new Jobs():null,speech=new Speech(),house=new House(state)}) {
   const access=new Access(state)
+  const delivery=new Delivery(state)
   const pad=new Pad({readDevice:(id,local)=>access.device(id,local)})
   // Real installations use device approvals on both routes. The legacy PIN
   // harness has no network adapter, so it cannot start a Tailscale service.
@@ -44,9 +47,14 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
   const relayInfo=()=>({origin:relayURL,enabled:relay.listening,...tunnel?.status()})
   let files,codex,roots,snapshot
   function select(selected) {
+    const next=projects.filter(p=>selected.includes(p.cwd)).map(p=>p.cwd)
+    if(roots&&JSON.stringify(next)===JSON.stringify(roots))return
+    jobs?.retain(next)
     snapshot=null
-    roots=projects.filter(p=>selected.includes(p.cwd)).map(p=>p.cwd)
+    const expanding=roots?.every(r=>next.includes(r))
+    roots=next
     files=new Files({roots})
+    if(expanding&&codex?.extendRoots){codex.extendRoots(roots);return}
     codex?.close()
     codex=makeCodex(roots)
   }
@@ -146,17 +154,33 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
         const b=upload?Object.fromEntries(url.searchParams):input
         if(route==='/api/me')return json({admin:local,name:device.name,id:device.id,origin:local?origin:base,
           projects:projects.filter(p=>local||manager||roots.includes(p.cwd)),roots,desktop:desktop.status,
-          portal:{version:5,pad:true,manager,relayOnly,tailnet,lan: native ? lan.setup():{configured:lan.setup().configured},monitor:access.state.monitor===true,canApprove:access.canApprove(device),publicRelay,
+          portal:{version:6,pad:true,agent:!!jobs,delivery:true,manager,relayOnly,tailnet,lan: native ? lan.setup():{configured:lan.setup().configured},monitor:access.state.monitor===true,canApprove:access.canApprove(device),publicRelay,
             ...(local?{relay:relayInfo()}:{}),speech:speech.available,house:local?house.setup():{configured:house.setup().configured}},
           pinSet:local&&!!access.state.pin,
           pairUntil:local&&access.pair?.attempts>0?access.pair.expires:0,
           devices:local||manager?access.state.devices.filter(d=>local||!d.admin).map(({id,name,at,admin,approver,manager,origin})=>({id,name,at,admin,approver,manager,origin,online:Date.now()-(seen.get(id)||0)<20000})):[]})
         if(route==='/api/review-access')return json(access.reviewApproval(b.code,device))
         if(route==='/api/decide-access')return json(access.decideApproval(b,device))
-        if(route==='/api/logout'){desktop.disconnect(device.id);pad.remove(device.id);access.revoke(device.id);return json({})}
+        if(route==='/api/logout'){desktop.disconnect(device.id);assistant.cancel(device.id);jobs?.cancel(device.id,undefined,true);pad.remove(device.id);access.revoke(device.id);return json({})}
         if(route==='/api/desktop')return json(access.ticket(device.id,base))
         if(route==='/api/speech')return json(await speech.recognize(input))
         if(route==='/api/answer'){
+          if(b.mode==='job'){
+            if(!jobs)fail('主机尚未开启任务执行。',409)
+            if(b.op==='status')return json(jobs.status(device.id,b.requestId))
+            if(b.op==='stop'||b.op==='clear'){
+              if(!b.requestId)fail('缺少任务编号。')
+              return json(jobs.cancel(device.id,b.requestId,b.op==='clear'))
+            }
+            fail('未知的任务操作。')
+          }
+          const authorized=roots
+          const startJob=()=>{
+            if(authorized!==roots)fail('项目授权已变更，请刷新后重试。',409)
+            if(!jobs)fail('请更新贾维斯主程序后重试。',409)
+            access.check(auth,local,base)
+            return json(jobs.start(b,device.id,roots))
+          }
           if(b.mode==='pad')return json(pad.handle(b,{id:device.id,local,origin:base}))
           if(b.mode==='chat'||b.mode==='mac'){
             const action=macActions.propose(b.text,device.id)
@@ -165,12 +189,14 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
                 fail('Mac 已停用远程操作，请在本机打开远程查看和键鼠控制。',403)
               return json({text:action.label+'？请在 60 秒内确认。',action,mac:true})
             }
+            if(b.mode==='mac'&&b.background===true)return startJob()
             if(b.mode==='mac')return json({mac:true,text:'请用明确的软件操作，例如「打开微信」「暂停音乐」「音量调到 50%」「用 Safari 搜索 上海天气」或「新建备忘录：明天下午三点开会」。每次操作仍需确认。'})
             const light=await lan.query(b.text,device.id)
             if(light)return json({...light,lan:true})
             const result=await house.query(b.text,device.id)
             if(result)return json({...result,house:true})
           }
+          if(b.mode==='chat'&&b.background===true)return startJob()
           if(!['chat','summary'].includes(b.mode))fail('未知的对话模式')
           return json({...await assistant.reply(b,device.id),chat:true})
         }
@@ -197,7 +223,7 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
           if(manager&&route==='/api/manage-devices'&&b.id!==device.id){
             const target=access.device(b.id,false)
             if(!target||target.manager)fail('请在 Mac 主窗口操作。',403)
-            desktop.disconnect(b.id);assistant.cancel(b.id);pad.remove(b.id);access.revoke(b.id);return json({})
+            desktop.disconnect(b.id);assistant.cancel(b.id);jobs?.cancel(b.id,undefined,true);pad.remove(b.id);access.revoke(b.id);return json({})
           }
           if(manager&&route==='/api/manage-projects'||local&&route==='/api/projects'){
             if(!Array.isArray(b.roots)||!b.roots.every(r=>projects.some(p=>p.cwd===r)))fail('未登记的项目')
@@ -244,7 +270,7 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
             return json({expires:access.issue(false),matrix:qr.modules})
           }
           if(route==='/api/revoke'&&b.id!==device.id){
-            desktop.disconnect(b.id);assistant.cancel(b.id);pad.remove(b.id);access.revoke(b.id);return json({})
+            desktop.disconnect(b.id);assistant.cancel(b.id);jobs?.cancel(b.id,undefined,true);pad.remove(b.id);access.revoke(b.id);return json({})
           }
 
         }
@@ -254,8 +280,21 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
           return json(result)
         }
         if(route==='/api/read')return json(await codex.read(b.id))
-        if(route==='/api/send')return json(await codex.send({id:b.id,cwd:b.cwd,text:b.text,expectedTurnId:b.expectedTurnId}))
-        if(route==='/api/queue')return json(await codex.queue({id:b.id,text:b.text}))
+        if(route==='/api/send'||route==='/api/queue'){
+          const instance=codex,enqueue=route==='/api/queue'
+          const run=async()=>{
+            if(instance!==codex)fail('授权已变更，请刷新工作台。',409)
+            access.check(auth,local,base)
+            const result=await (enqueue?instance.queue({id:b.id,text:b.text,requestId:b.requestId}):
+              instance.send({id:b.id,cwd:b.cwd,text:b.text,expectedTurnId:b.expectedTurnId,resume:b.resume===true,requestId:b.requestId}))
+            snapshot=null
+            return result
+          }
+          if(b.op!==undefined||b.async||b.requestId!==undefined){
+            return json(delivery.dispatch([device.id,local,base],enqueue?'queue':'send',b,run))
+          }
+          return json(await run())
+        }
         if(route==='/api/interrupt')return json(await codex.interrupt({id:b.id,expectedTurnId:b.expectedTurnId})||{})
         if(route==='/api/list')return json(await files.list(b.cwd,b.path))
         if(route==='/api/file')return json(await files.read(b.cwd,b.path))
@@ -301,5 +340,5 @@ export function createApp({state,root,projects,makeCodex,desktop,origin='',admin
       }
       origin=next;access.pair=null
     },
-    close(){closeRelay();pad.close();assistant.close();speech.close();codex.close();desktop.close()}}
+    close(){closeRelay();pad.close();jobs?.close();assistant.close();speech.close();codex.close();desktop.close()}}
 }

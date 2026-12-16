@@ -17,7 +17,7 @@ async function fixture(t, { mode = 'proxy', state = 'idle', turns = [], override
   const project = path.join(dir, 'project'); await mkdir(project);
   const thread = { id: ID, cwd: project, name: '测试项目', status: { type: state }, updatedAt: 1700000000, canAcceptDirectInput: true,
     environments: [{ environmentId: 'local', cwd: project, runtimeWorkspaceRoots: [project] }] };
-  const calls = [];
+  const calls = [], queued = [];
   const policyResult = () => ({ thread: { ...thread }, cwd: project, approvalPolicy: 'never', approvalsReviewer: 'user',
     runtimeWorkspaceRoots: [project], sandbox: { type: 'workspaceWrite', writableRoots: [project], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: true } });
   const rpc = { close() {}, async request(method, params) {
@@ -26,6 +26,9 @@ async function fixture(t, { mode = 'proxy', state = 'idle', turns = [], override
     if (method === 'thread/list') return { data: [{ ...thread }], nextCursor: null };
     if (method === 'thread/read') return { thread: structuredClone(thread) };
     if (method === 'thread/turns/list') return { data: structuredClone(turns), nextCursor: null };
+    if (method === 'thread/queue/list') return { data: structuredClone(queued), nextCursor: null };
+    if (method === 'thread/loaded/list') return {data:thread.status.type === 'notLoaded'?[]:[thread.id],nextCursor:null};
+    if (method === 'thread/queue/add') { const q={id:OTHER,input:params.input,clientUserMessageId:params.clientUserMessageId}; queued.push(q);return {queuedSubmission:q}; }
     if (method === 'thread/start' || method === 'thread/resume') return policyResult();
     if (method === 'turn/start') { thread.status = { type: 'active' }; turns.splice(0, turns.length, { id: TURN, status: 'inProgress', items: [] }); return { turn: { id: TURN } }; }
     if (method === 'turn/steer') return { turnId: params.expectedTurnId };
@@ -85,7 +88,7 @@ test('只读历史不调用 resume；公开项目变更与命令，不公开 rea
   const result = await f.codex.read(ID);
   assert.deepEqual(result.items.map(i => i.type), ['user', 'assistant', 'command', 'file']);
   assert.ok(!JSON.stringify(result).includes('私有推理'));
-  assert.ok(f.calls.every(c => ['thread/read', 'thread/turns/list'].includes(c.method)));
+  assert.ok(f.calls.every(c => ['thread/read', 'thread/turns/list', 'thread/queue/list'].includes(c.method)));
 });
 
 test('新任务和空闲追加使用受限工作区、禁网、不提权', async t => {
@@ -199,17 +202,15 @@ test('明确拒绝命令、文件和额外权限申请', () => {
   assert.equal(deniedRequest('unknownPrivilegedOperation'), null);
 });
 
-test('外部会话仅原 UUID 排队，不含 resume，不假称已执行', async t => {
+test('外部会话仅用原 UUID 的 RPC 队列，不 spawn CLI、不 resume、不假称已执行', async t => {
   const f = await fixture(t);
-  let spawned;
-  f.codex.spawnProcess = (exe, args, opts) => {
-    spawned = { exe, args, opts }; const child = new EventEmitter(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
-    process.nextTick(() => child.emit('close', 0)); return child;
-  };
-  assert.deepEqual(await f.codex.queue({ id: ID, text: '稍后处理' }), { id: ID, queued: true });
-  assert.deepEqual(spawned.args, ['queue', '--thread', ID, '--message', '稍后处理']);
-  assert.equal(spawned.opts.shell, false); assert.equal(spawned.opts.cwd, f.project);
+  f.codex.spawnProcess = () => { throw Error('排队禁止启动 CLI'); };
+  const result = await f.codex.queue({ id: ID, text: '稍后处理', requestId: TURN });
+  assert.deepEqual(result, { id: ID, queued: true, submissionId: OTHER, requestId: TURN });
+  const add=f.calls.find(c=>c.method==='thread/queue/add');
+  assert.deepEqual(add.params,{threadId:ID,input:[{type:'text',text:'稍后处理',text_elements:[]}],clientUserMessageId:TURN});
   assert.equal(f.calls.filter(c => c.method === 'thread/read').length, 2);
+  assert.ok(!f.calls.some(c=>c.method==='thread/resume'||c.method==='turn/start'));
   await assert.rejects(f.codex.queue({ id: '会话名称', text: '不能排队' }), /完整 UUID/);
 });
 

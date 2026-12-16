@@ -13,11 +13,16 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {request} from 'node:http'
 import {randomUUID} from 'node:crypto'
+import {Jobs} from '../server/jobs.mjs'
+import {Access} from '../server/access.mjs'
+import {PassThrough} from 'node:stream'
+import {EventEmitter} from 'node:events'
+import {realpathSync} from 'node:fs'
 
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||'playwright-core')
 const root=process.env.JARVIS_TEST_ROOT||process.cwd()
 const temporary=await mkdtemp(join(tmpdir(),'jarvis-pad-browser-'))
-const project=join(temporary,'synthetic-project')
+const project=join(realpathSync(temporary),'synthetic-project')
 await mkdir(project)
 const executed=[],pageErrors=[],unexpected=[],requests=[]
 const macActions=new MacActions({platform:'darwin',
@@ -32,7 +37,29 @@ const desktop={status:{available:true,enabled:true,inputEnabled:true,screen:true
   disconnect(){},close(){},command(){throw Error('Native desktop commands are forbidden in this fixture')},
   upgrade(){throw Error('Desktop streaming is forbidden in this fixture')}
 }
-const app=createApp({state:join(temporary,'state'),root,
+const prompts=[]
+const jobs=new Jobs({launch(file,args,options){
+  assert.equal(file,'codex')
+  assert.ok(args.includes('--ephemeral')&&args.includes(project))
+  const proc=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough()})
+  const emit=e=>proc.stdout.write(JSON.stringify(e)+'\n')
+  const finish=()=>{proc.stdout.end();proc.emit('close',0)}
+  proc.kill=()=>{finish();return true}
+  proc.stdin.once('data',d=>{
+    prompts.push({input:String(d),complete:()=>{
+      emit({type:'item.completed',item:{type:'file_change',status:'completed',changes:[{}]}})
+      emit({type:'item.completed',item:{type:'command_execution',exit_code:0}})
+      emit({type:'item.completed',item:{type:'agent_message',phase:'final_answer',text:'模拟修复已复测通过'}})
+      emit({type:'turn.completed'});finish()
+    }})
+    emit({type:'turn.started'})
+    emit({type:'item.completed',item:{type:'command_execution',exit_code:1,aggregated_output:'NEVER_EXPOSE_RAW_OUTPUT'}})
+  })
+  return proc
+}})
+const access=new Access(join(temporary,'state'))
+access.save({...access.state,roots:[project]})
+const app=createApp({state:join(temporary,'state'),root,jobs,
   adminOrigin:'http://127.0.0.1:1',relayOnly:true,
   projects:[{cwd:project,name:'模拟项目'}],desktop,macActions,
   makeCodex:()=>({list:async()=>({mode:'managed',threads:[]}),statusOnly:async()=>[],close(){}}),
@@ -93,11 +120,13 @@ async function routedContext(options){
   return context
 }
 
+const expectedReset=new WeakSet()
 async function pairedDevice({name,manager=false,viewport,userAgent,isMobile=false,hasTouch=false}){
   const context=await routedContext({viewport,userAgent,isMobile,hasTouch})
   const page=await context.newPage()
   page.on('pageerror',error=>pageErrors.push(name+': '+error.message))
   page.on('dialog',async dialog=>{
+    if(dialog.message().startsWith('停止当前请求并清空对话')&&expectedReset.delete(page))return dialog.accept()
     pageErrors.push(name+': unexpected dialog '+dialog.message())
     await dialog.dismiss()
   })
@@ -142,7 +171,10 @@ async function textAt(page,selector,pattern){
   await page.waitForFunction(({selector,source})=>{
     const nodes=document.querySelectorAll(selector)
     return nodes.length&&new RegExp(source).test(nodes[nodes.length-1].textContent)
-  },{selector,source:pattern.source})
+  },{selector,source:pattern.source}).catch(async e=>{
+    console.error('Expected',selector,pattern,'Rendered',(await page.locator('#quickMessages').innerText()).slice(-260),'Calls',prompts.length,pageErrors)
+    throw e
+  })
 }
 let lastSend=0
 async function sendToPad(sender,receiver,text){
@@ -290,11 +322,55 @@ try{
   await say(phone.page,'打开微信')
   await textAt(phone.page,'#quickMessages .reply',/暂未在线/)
   assert.equal(executed.length,1,'iPad delivery never falls through to a Mac command')
-  for(const {page} of [phone,pad,mac])assert.deepEqual(await page.evaluate(()=>window.__padBlockedLaunches),[])
+  assert.equal(prompts.length,0)
+  const windows=await pairedDevice({name:'Windows 模拟设备',viewport:{width:1280,height:900},
+    userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'})
+  await windows.page.goto(entry)
+  await home(windows.page)
+  await windows.page.selectOption('#jobScope',project)
+  await say(windows.page,'检查模拟项目的失败测试，修好并复测')
+  await textAt(windows.page,'#quickMessages .waiting',/命令未通过/)
+  assert.equal(prompts.length,1)
+  await windows.page.reload()
+  await home(windows.page)
+  await windows.page.locator('.jobStop').waitFor()
+  assert.equal(await windows.page.inputValue('#jobScope'),project)
+  assert.equal(await windows.page.isDisabled('#ask'),true)
+  assert.equal(await windows.page.getByText('NEVER_EXPOSE_RAW_OUTPUT').count(),0)
+  await windows.page.locator('.jobDetails summary').click()
+  await windows.page.screenshot({path:join(process.cwd(),'build/check-jobs-windows.png')})
+  prompts[0].complete()
+  await textAt(windows.page,'#quickMessages .reply',/模拟修复已复测通过/)
+  assert.equal(prompts.length,1,'Reload must reattach, never submit again')
+  await target(phone.page,'auto')
+  await say(phone.page,'检查所有项目，复测失败后继续修复')
+  await textAt(phone.page,'#quickMessages .waiting',/命令未通过/)
+  assert.equal(prompts.length,2)
+  assert.doesNotMatch(prompts[1].input,/模拟修复已复测通过/)
+  prompts[1].complete()
+  await textAt(phone.page,'#quickMessages .reply',/模拟修复已复测通过/)
+  await phone.page.screenshot({path:join(process.cwd(),'build/check-jobs-phone.png')})
+  await target(pad.page,'mac')
+  await say(pad.page,'检查这个项目的报错')
+  await textAt(pad.page,'#quickMessages .waiting',/命令未通过/)
+  assert.equal(prompts.length,3)
+  prompts[2].complete()
+  await textAt(pad.page,'#quickMessages .reply',/模拟修复已复测通过/)
+  await say(pad.page,'继续上一步')
+  await textAt(pad.page,'#quickMessages .waiting',/命令未通过/)
+  assert.match(prompts[3].input,/模拟修复已复测通过/)
+  expectedReset.add(pad.page)
+  await pad.page.click('#resetChat')
+  await pad.page.waitForFunction(()=>!document.querySelector('#ask').disabled)
+  assert.equal(jobs.status(pad.id).status,'missing')
+  for(const {page} of [phone,pad,mac,windows])assert.deepEqual(await page.evaluate(()=>window.__padBlockedLaunches),[])
   assert.deepEqual(unexpected,[],'No request may escape the synthetic HTTPS relay')
   assert.deepEqual(pageErrors,[])
+  console.log('PASS: Windows scoped repair, reload without duplicate work, iPhone global jobs, iPad Mac diagnostics, isolated histories')
   console.log('PASS: paired devices, confirmed Mac action, pad accept/reject/cancel, auto routing, bound shortcut, opt-out and revoked sender on resume')
 }finally{
+  // Close synthetic tabs first, including pages with unsent drafts.
+  await Promise.all((browser?.contexts()||[]).map(ctx=>ctx.close().catch(()=>{})))
   await browser?.close()
   app.local.close();app.remote.close();app.close()
   await rm(temporary,{force:true,recursive:true})

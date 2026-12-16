@@ -215,7 +215,7 @@ sys.exit(255)
             return ""
         include = "include /etc/nginx/jarvis/proxy.inc;"
         origin = 'if ($http_origin != "https://relay.example.com") { return 403; }'
-        for asset in ("", "index.html", "app.js", "app.css", "pixel.js", "approval.js", "pad.js", "desktop.js",
+        for asset in ("", "index.html", "app.js", "app.css", "pixel.js", "approval.js", "pad.js", "jobs.js", "delivery.js", "desktop.js",
                       "voice.js", "voice.css", "console.js", "console.css", "sw.js", "manifest.webmanifest",
                       "icon-192.png", "icon-512.png", "touch.png", "fonts/pixel.woff2"):
             block = matching_block("/jarvis/" + asset)

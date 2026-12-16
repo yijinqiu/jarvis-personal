@@ -35,7 +35,7 @@ const makeCodex=()=>({
     {type:'file',text:'styles.css\n+ padding: 12px;'},
     {type:'assistant',text:'测试项目的文件已就绪。可以在「项目文件」里查看。'}]}},
   async send(input){sent.push(input);return {id:input.id||'one'}},
-  async queue(input){sent.push({...input,queue:true});return {id:input.id}},
+  async queue(input){sent.push({...input,queue:true});return {id:input.id,queued:true,submissionId:'test-submission'}},
   close(){}
 })
 const desktop=new Desktop(process.execPath)
@@ -419,14 +419,23 @@ try{
   await phone.locator('#threads .item').first().click()
   await phone.fill('#command','test input')
   await phone.click('#send')
-  await phone.getByText('Codex 已接收指令').waitFor()
+  await phone.getByText('Codex 已接收指令',{exact:true}).waitFor()
   assert.equal(sent[0].expectedTurnId,'turn1')
   await phone.click('#back')
   await phone.locator('#threads .item').last().click()
   await phone.fill('#command','test queue')
   await phone.getByText('排队留言',{exact:true}).click()
   await phone.getByText('已加入原会话队列，等待 Codex 读取').waitFor()
-  assert.deepEqual(sent[1],{id:'two',text:'test queue',queue:true})
+  assert.match(sent[1].requestId,/^[\da-f-]{36}$/i)
+  assert.deepEqual(sent[1],{id:'two',text:'test queue',queue:true,requestId:sent[1].requestId})
+  threads[1].canResume=true
+  await phone.click('#refresh')
+  await phone.getByRole('button',{name:'继续原会话',exact:true}).waitFor({timeout:10000})
+  await phone.fill('#command','continue this project')
+  await phone.click('#send')
+  await phone.locator('#deliveryTitle').filter({hasText:'指令已接收'}).waitFor({timeout:10000})
+  assert.equal(sent[2].id,'two')
+  assert.equal(sent[2].resume,true)
   assert.equal(await phone.locator('nav [data-page=files]').count(),0)
   await phone.click('#projectFiles')
   await phone.getByText('notes.txt',{exact:true}).click()
@@ -464,8 +473,10 @@ try{
   await phone.waitForSelector('#pair')
   assert.ok(!desktop.client)
   assert.deepEqual(errors,[])
-  console.log('Browser check passed: admin, PIN, home, shortcuts, external links, same-device concurrent login, token expiry, injected 503 recovery, steer/queue mock, files, tablet, authenticated synthetic desktop and revoke')
+  console.log('Browser check passed: admin, PIN, home, shortcuts, external links, same-device concurrent login, token expiry, injected 503 recovery, steer/queue/resume mock, files, tablet, authenticated synthetic desktop and revoke')
 }finally{
+  // Close synthetic tabs first, including pages with unsent drafts.
+  await Promise.all((browser?.contexts()||[]).map(ctx=>ctx.close().catch(()=>{})))
   await browser?.close()
   app.local.close();app.remote.close();app.local.closeAllConnections();app.remote.closeAllConnections();app.close()
   await rm(temp,{recursive:true,force:true})

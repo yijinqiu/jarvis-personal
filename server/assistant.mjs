@@ -5,7 +5,7 @@ import {mkdtemp,rmdir} from 'node:fs/promises'
 import {createInterface} from 'node:readline'
 import {fail} from './access.mjs'
 
-// Q&A is separate from the project workbench. No model output is interpreted as a command.
+// Voice cleanup and pre-0.6 clients remain tool-free. Current home tasks use Jobs.
 export function promptFor({text,history=[],mode='chat'}){
   if(!['chat','summary'].includes(mode)||typeof text!=='string'||!text.trim()||text.length>4000)fail('请输入 1 到 4000 字')
   if(!Array.isArray(history)||history.length>8||history.some(m=>!m||!['user','assistant'].includes(m.role)||typeof m.text!=='string'||m.text.length>2200))fail('对话上下文无效')
