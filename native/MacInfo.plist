@@ -6,10 +6,10 @@
 <key>CFBundleDisplayName</key><string>贾维斯</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>Jarvis</string>
-<key>CFBundleShortVersionString</key><string>0.6.1</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>0.9.14</string>
+<key>CFBundleVersion</key><string>25</string>
 <key>NSAppleEventsUsageDescription</key><string>仅在你确认具体操作后，贾维斯才会控制音乐、QuickTime 或备忘录等应用以完成该操作。</string>
-<key>NSScreenCaptureUsageDescription</key><string>已配对设备连接并且允许远程查看时，共享选定的显示器。</string>
+<key>JarvisRemoteProtocol</key><integer>1</integer>
 <key>NSMicrophoneUsageDescription</key><string>按住说话时采集语音，由本机转写并整理为可编辑草稿。</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>本机语音模型不可用时，可使用系统听写识别语音指令。</string>
 <key>CFBundleIconFile</key><string>Jarvis.icns</string>

@@ -1,3 +1,4 @@
+@layer base {
 /* Pocket console. A short dialogue area leaves room for both launchers. */
 #home{
   --chassis:#7777bc;--rim:#a49af6;--ink:#08091c;
@@ -366,3 +367,5 @@
 #quick:has(#jobBar:not([hidden])){min-height:470px}
 #home.focusChat #quick:has(#jobBar:not([hidden])){min-height:460px}
 @media(max-width:700px){#jobBar select{font-size:16px}#quick:has(#jobBar:not([hidden])){min-height:0}}
+
+}

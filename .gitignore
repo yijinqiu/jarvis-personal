@@ -45,3 +45,15 @@ JarvisControl/
 *.ppk
 *.ovpn
 relay-qr.png
+!apple/Watch/Watch.xcconfig
+apple/Watch/Watch.local.xcconfig
+watch-apns.json
+quant-delivered.json*
+*.pub
+relay/metrics/sites.json
+*.apk
+*.aab
+*.avd/
+*.keystore
+*.jks
+*.hprof

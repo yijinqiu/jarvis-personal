@@ -1,0 +1,103 @@
+/* The extra entry is only visible to the Mac and authorized managers. */
+#quick[data-target=android] .agentModel{display:none}
+#quick #chatTargets:has(#androidTarget:not([hidden])){box-shadow:none}
+#quick #chatTargets:has(#androidTarget:not([hidden])) button{padding-inline:4px;white-space:nowrap}
+
+#remoteTargets{display:flex;gap:4px;padding:4px;background:var(--tile);border:1px solid var(--edge);border-radius:15px}
+#remoteTargets button{flex:1;min-width:94px;padding:5px 11px;min-height:35px;background:none;border:0;color:var(--faded);white-space:nowrap}
+#remoteTargets button[aria-pressed=true]{background:var(--tintbtn);color:var(--hint);font-weight:620}
+#androidRemote{display:flex;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+#androidRemote>#androidPanel,#androidAccess{width:min(100%,510px);margin:auto;padding:24px}
+#androidAccess p{margin-top:12px}
+#forgetPrivate{margin-top:12px;width:100%}
+#androidRescue{display:grid;gap:10px;text-align:center;padding:16px;color:#eff3ff;max-width:325px;max-height:100%;overflow:auto}
+#androidPaused{color:#bec9de;font-size:14px;line-height:1.6;margin:0 0 8px}
+#androidRescue button:not(.main){background:#202942;color:#eaf1ff;border-color:#3b4864}
+#androidMessage{line-height:1.55}
+.androidURL{overflow-wrap:anywhere;margin:12px 0;text-align:center}
+#androidRemote>#androidPanel:has(#androidLive:not([hidden])){display:flex;flex-direction:column;height:100%;gap:10px;padding:14px}
+#androidPhone{width:min(470px,calc(100vw - 24px));padding:22px;overscroll-behavior:contain}
+#androidPhone>#androidPanel{display:contents}
+#androidPanel .guideHead{gap:8px}
+#androidTitle{font-size:21px;flex:0 0 auto}
+#androidState{color:var(--faded);font-size:13px}
+#androidState.ready{color:var(--green)}
+#androidClose{margin-left:auto}
+#androidMessage{margin:18px 0 14px;overflow-wrap:anywhere;color:var(--text)}
+#androidPanel .phoneBar,#androidTextForm{display:flex;gap:8px}
+#androidPanel .phoneBar button{flex:1 0 auto;padding-inline:8px}
+#androidPanel .phoneBar .main{flex-grow:3}
+#androidCatalog{margin-top:22px}
+#androidCatalog h3{color:var(--faded);font-size:14px;font-weight:550;margin-bottom:9px}
+#androidApps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+#androidApps button{padding:6px;min-height:56px;flex-direction:column;gap:1px;overflow-wrap:anywhere}
+#androidApps button:not(:disabled){color:var(--hint);background:var(--tintbtn)}
+#androidApps button:disabled{color:var(--faded);opacity:.85}
+#androidApps small{font-size:11px}
+#androidPanel .phoneNotes{margin-top:18px;padding-top:14px;border-top:1px solid var(--rule)}
+#androidPanel .phoneNotes p,#androidFeedback{font-size:13px;line-height:1.6}
+
+#androidPhone[open]:has(#androidLive:not([hidden])){display:flex;flex-direction:column;gap:10px;padding:14px;overflow:hidden;
+  width:min(510px,calc(100vw - 16px));height:min(1000px,calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px));max-height:none}
+#androidControl{margin-left:auto;color:var(--hint);background:var(--tintbtn)}
+#androidControl[aria-pressed=true]{background:var(--dangerbg);color:var(--pink)}
+#androidControl:not([hidden])+#androidClose{margin-left:0}
+#androidLive{display:flex;flex:1;min-height:0;flex-direction:column;gap:8px}
+#androidLive .phoneDisplay{display:flex;align-items:center;justify-content:center;flex:1;min-height:0;border-radius:13px;background:#090d16;overflow:hidden}
+#androidCanvas{display:block;flex:none;width:auto;height:auto;max-width:100%;max-height:100%;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#androidCanvas.interactive{touch-action:none;cursor:pointer}
+#androidFeedback{text-align:center}
+#androidTextForm input{flex:1;padding-inline:8px;font-size:16px}
+#androidTextForm button{flex:none;padding-inline:10px}
+
+@media(max-width:760px),(max-height:570px){
+  #shell[data-view=remote] header{display:flex;padding-bottom:7px}
+  #shell[data-view=remote] #title{display:none}
+  #remoteTargets{flex:1;max-width:340px;margin-right:auto}
+  #remoteTargets button{min-width:0;padding:4px;font-size:14px}
+  #androidRemote>#androidPanel,#androidAccess{padding:16px}
+  #androidRemote>#androidPanel:has(#androidLive:not([hidden])){padding:10px;gap:8px}
+}
+@media(max-width:760px){
+  #shell[data-view=remote]:has(#androidRemote #androidLive:not([hidden])){
+    grid-template-rows:0 minmax(0,1fr) 46px;gap:5px;padding-top:env(safe-area-inset-top)
+  }
+  #shell[data-view=remote]:has(#androidRemote #androidLive:not([hidden])) :is(.word,.host){display:none}
+  #shell[data-view=remote]:has(#androidRemote #androidLive:not([hidden])) nav.glass{height:46px}
+}
+@media(max-height:570px) and (max-width:760px){
+  #shell[data-view=remote]{grid-template-rows:0 minmax(0,1fr) 46px;gap:5px}
+  #shell[data-view=remote] :is(.word,.host){display:none}
+}
+/* In landscape, keep the entire available height for the portrait framebuffer. */
+@media(min-width:790px),(min-width:500px) and (max-height:570px){
+  #androidRemote>#androidPanel:has(#androidLive:not([hidden])){
+    display:grid;width:min(100%,890px);grid-template-columns:minmax(0,1fr) minmax(240px,37%);
+    grid-template-rows:auto minmax(0,1fr) auto auto;gap:12px
+  }
+  #androidRemote #androidLive{display:contents}
+  #androidRemote .phoneDisplay{grid-column:1;grid-row:1/-1;min-width:0}
+  #androidRemote .guideHead{grid-column:2;grid-row:1}
+  #androidRemote #androidFeedback{grid-column:2;grid-row:3}
+  #androidRemote :is(#androidKeys,#androidTextForm){grid-column:2;grid-row:4}
+  #androidRemote #androidKeys{display:grid;grid-template-columns:1fr 1fr}
+}
+@media(min-width:500px) and (max-height:570px){
+  #androidRemote #androidPanel:has(#androidLive:not([hidden])){gap:6px;padding:7px}
+  #androidRemote #androidPanel:has(#androidLive:not([hidden])) #androidTitle{display:none}
+  #androidRemote #androidControl{margin-left:0;flex:1}
+  #androidRemote #androidKeys{gap:5px}
+  #androidRemote #androidFeedback{font-size:12px}
+  #androidRemote button{min-height:34px;padding-block:5px}
+}
+@media(max-width:430px){
+  #androidPhone{padding:16px}
+  #androidPhone[open]:has(#androidLive:not([hidden])){padding:10px;gap:8px;border-radius:18px}
+  #androidTitle{font-size:18px}
+  #androidPanel button{padding-inline:10px}
+  #androidPanel .phoneNotes p,#androidFeedback{font-size:12px}
+}
+@media(max-width:360px){
+  #quick #chatTargets:has(#androidTarget:not([hidden])){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #androidPanel .phoneBar button,#androidTextForm button{padding-inline:6px;font-size:13px}
+}

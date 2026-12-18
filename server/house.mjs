@@ -157,14 +157,14 @@ export class House {
     }
     return out
   }
-  async query(text,deviceId){
+  async query(text,deviceId,{allowUnmatched=false}={}){
     const request=intent(text)
     if(!request)return null
     const c=this.#config
-    if(!c)return {text:'尚未接入可读取状态的设备。可在 iPhone 或 iPad 上打开米家查看，或运行已保存的米家场景。',needsScene:true}
+    if(!c)return allowUnmatched?null:{text:'尚未接入可读取状态的设备。可在 iPhone 或 iPad 上打开米家查看，或运行已保存的米家场景。',needsScene:true}
     if(request.unsupported)return {text:'摄像头仅支持查询状态，不读取画面。'}
     const ids=c.entities.filter(id=>request.type==='all'||id.startsWith(request.type+'.'))
-    if(!ids.length)return {text:'没有已授权的此类设备。'}
+    if(!ids.length)return allowUnmatched?null:{text:'没有已授权的此类设备。'}
     const rows=await this.#states(c,ids)
     if(c!==this.#config)throw Error('设备配置已变更，请重新查询')
     if(!request.desired){
@@ -185,6 +185,7 @@ export class House {
     if(rows.some(r=>r.missing))return {text:'部分灯具状态未知，请检查连接后再操作。'}
     const target=request.target
     const candidates=lights.test(target)?rows:rows.filter(row=>normalize(row.name)===target||row.id===target)
+    if(allowUnmatched&&!candidates.length)return null
     if(candidates.length!==1)return {text:'请指定一盏已授权的灯，可用名称或实体 ID。\n'+rows.map(r=>r.name+' · '+r.id).join('\n')}
     const item=candidates[0]
     if(!['on','off'].includes(item.state)||item.state===request.desired)return {text:describe(item)}

@@ -4,11 +4,13 @@ import {EventEmitter} from 'node:events'
 import {PassThrough} from 'node:stream'
 import {readFileSync} from 'node:fs'
 import {Tunnel} from '../server/tunnel.mjs'
+import {relayProbe} from '../server/relay-probe.mjs'
+import {relayDetails,relayLabel} from '../public/approval.js'
 
 // The only real file read is this project's non-secret SSH template.
 // No real spawn, socket, DNS, key, known_hosts, timer or lifecycle is used.
 const template=readFileSync(new URL('../relay/ssh-client.conf',import.meta.url),'utf8')
-function fixture(t){
+function fixture(t,probe){
   const timers=new Map(),files=new Map(),calls=[],children=[],lifecycle=new EventEmitter()
   let now=0,id=0,config=template
   const state='/mock/app state',root='/mock/application'
@@ -31,7 +33,7 @@ function fixture(t){
       calls.push({binary,args,options});children.push(child);return child
     }
   }
-  const tunnel=new Tunnel({state,root},deps)
+  const tunnel=new Tunnel({state,root,probe},deps)
   async function advance(ms){
     const until=now+ms
     while(true){
@@ -193,4 +195,86 @@ test('spawn errors are surfaced without retaining private error text or leaving 
   assert.deepEqual(f.tunnel.status(),{configured:true,phase:'failed'})
   assert.equal(f.timers.size,0)
   await f.advance(120000);assert.equal(f.children.length,1)
+})
+
+test('transient resource errors and a busy forward back off until recovery, with bounded diagnostics',async t=>{
+  const f=fixture(t,async()=>'ok')
+  await f.tunnel.start()
+  const child=f.children[0]
+  child.pid=undefined
+  child.emit('error',Object.assign(Error('sensitive fixture'),{code:'EAGAIN'}))
+  assert.equal(f.tunnel.status().issue,'resources')
+  for(const delay of [1000,2000,4000,8000,15000,15000]){
+    const count=f.children.length
+    await f.advance(delay-1);assert.equal(f.children.length,count)
+    await f.advance(1);assert.equal(f.children.length,count+1)
+    f.children.at(-1).stderr.write('Error: remote port forwarding failed for listen port 14784 sensitive fixture\n')
+    f.children.at(-1).emit('close',255,null)
+    assert.equal(f.tunnel.status().issue,'bind')
+    assert.ok(!JSON.stringify(f.tunnel.status()).includes('sensitive'))
+  }
+  await f.advance(15000)
+  f.ack();await f.advance(0)
+  assert.equal(f.tunnel.status().health,'ok')
+  assert.equal(f.tunnel.status().issue,null)
+  assert.equal(f.tunnel.status().recoveredAt,60000)
+  assert.match(relayDetails({...f.tunnel.status(),enabled:true}),/上次恢复耗时 60 秒/)
+})
+
+test('SSH acknowledgement starts public verification, an HTTPS issue cannot tear down a session',async t=>{
+  let probes=0
+  const f=fixture(t,async()=>['ok','gateway','unreachable','ok'][probes++])
+  const state=()=>({...f.tunnel.status(),enabled:true})
+  await f.tunnel.start()
+  assert.equal(probes,0)
+  f.ack();f.ack()
+  assert.equal(relayLabel(state()),'正在验证公网')
+  await f.advance(0)
+  assert.equal(relayLabel(state()),'公网中继已验证')
+  await f.advance(30000)
+  assert.equal(relayLabel(state()),'公网暂未验证')
+  assert.match(relayDetails(state()),/网关/)
+  await f.advance(10000)
+  assert.equal(state().health,'unreachable')
+  await f.advance(10000)
+  assert.equal(state().health,'ok')
+  assert.equal(state().lastVerifiedAt,50000)
+  assert.equal(state().recoveredAt-state().lostAt,20000)
+  assert.equal(f.children.length,1)
+  assert.deepEqual(f.children[0].signals,[])
+  f.children[0].stderr.write('Connection timed out during banner exchange\n')
+  f.children[0].emit('close',255,null)
+  assert.match(relayDetails(state()),/超时.*下次重试/)
+  assert.equal(state().health,null)
+  await f.tunnel.stop();await f.advance(60000)
+  assert.equal(probes,4)
+})
+
+test('a stale public check cannot revive a stopped tunnel',async t=>{
+  let finish,signal
+  const f=fixture(t,current=>new Promise(resolve=>{finish=resolve;signal=current}))
+  await f.tunnel.start();f.ack();await f.tunnel.stop()
+  assert.equal(signal.aborted,true)
+  finish('ok');await f.advance(60000)
+  assert.equal(f.tunnel.status().health,null)
+  assert.equal(f.timers.size,0)
+})
+
+test('public probes require the matching listener and nonce, never send auth or follow redirects',async()=>{
+  for(const [status,match,health] of [[200,true,'ok'],[200,false,'unverified'],[503,false,'gateway'],[429,false,'limited'],[0,false,'unreachable']]){
+    const server=new EventEmitter()
+    let headers
+    const probe=relayProbe(server,async(url,options)=>{
+      assert.equal(url,'https://relay.example.com/jarvis/manifest.webmanifest')
+      assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error')
+      assert.equal(options.method,'GET');assert.deepEqual(Object.keys(options.headers),['X-Jarvis-Check'])
+      headers=options.headers
+      if(status===0)throw Error('timeout')
+      server.emit('request',{method:'GET',url:new URL(url).pathname,headers:{'x-jarvis-check':match?headers['X-Jarvis-Check']:'wrong'}})
+      return new Response('fixture',{status})
+    })
+    assert.equal(await probe(new AbortController().signal),health)
+    assert.equal(server.listenerCount('request'),0)
+    assert.ok(headers?.['X-Jarvis-Check'])
+  }
 })

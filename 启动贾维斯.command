@@ -10,7 +10,7 @@ export PATH="$HOME/.local/node-current/bin:/Applications/ChatGPT.app/Contents/Re
 if [[ ! -d node_modules/ws || ! -d node_modules/qrcode-terminal ]]; then
   npm ci --ignore-scripts --no-audit --no-fund
 fi
-if [[ ! -x build/JarvisHost.app/Contents/MacOS/JarvisHost ]]; then
+if [[ ! -x build/Jarvis.noindex/JarvisHost.app/Contents/MacOS/JarvisHost ]]; then
   sh native/build.sh
 fi
 exec node server/start.mjs

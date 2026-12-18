@@ -26,10 +26,11 @@ export function mountDesktop(api, toast) {
   let wanted = false, connecting = false, controlling = false, started = false, hasFrame = false, waitingKey = true
   let reconnectTimer, connectTimer, attempt = 0, timestamp = 0, lastKeyRequest = -Infinity, busySince = null
   let frameCount = 0, byteCount = 0, statsAt = performance.now(), ping = null, pingToken = null, pingSentAt = 0
+  let received = 0, receiptTimer, skipped = 0
   let droppedFrames = 0, connectionNote = '', pointer = { x: .5, y: .5 }, move, moveRAF = 0, wheelRAF = 0
   let wheelX = 0, wheelY = 0, touchGesture, mouseButtons = new Set(), pressedKeys = new Map(), touches = new Map()
 
-  const visible = () => !document.hidden && !root.hidden && !$('shell')?.hidden
+  const visible = () => !document.hidden && !root.hidden && !$('screen').hidden && !$('shell')?.hidden
   const connected = () => socket?.readyState === WebSocket.OPEN
   const surface = () => playback ? media : canvas
   const inputAllowed = () => controlling && connected() && started && hasFrame && visible() &&
@@ -123,7 +124,7 @@ export function mountDesktop(api, toast) {
   }
   function requestKeyframe(force = false) {
     const now = performance.now()
-    if ((force || now - lastKeyRequest > 400) && send({ type: 'keyframe' })) lastKeyRequest = now
+    if ((force || now - lastKeyRequest > 400) && send({ type: 'keyframe', through: received })) lastKeyRequest = now
   }
   async function configure(meta) {
     closeDecoder()
@@ -228,12 +229,13 @@ export function mountDesktop(api, toast) {
     streamMeta = null
     frameDeadline = performance.now() + 10_000
     const id = Number(displaySelect.value)
-    started = send({ type: 'start', ...(Number.isFinite(id) && id > 0 ? { id } : {}), quality: qualitySelect.selectedIndex })
+    started = send({ type: 'start', ...(Number.isFinite(id) && id > 0 ? { id } : {}), quality: qualitySelect.selectedIndex, receipts: true })
     connectionNote = '正在等待 Mac 的实时画面…'; render()
   }
   function disconnect() {
     directIntent = false
     clearTimeout(connectTimer); clearTimeout(reconnectTimer)
+    clearTimeout(receiptTimer); receiptTimer = null; received = skipped = 0
     release(); controlling = false; started = false; connecting = false
     connectionEpoch++
     const old = socket; socket = null
@@ -275,12 +277,24 @@ export function mountDesktop(api, toast) {
       }
       ws.onmessage = event => {
         if (socket !== ws) return
-        if (event.data instanceof ArrayBuffer) { decode(event.data); return }
+        if (event.data instanceof ArrayBuffer) {
+          // Acknowledge transport, not decoding. Even a frame discarded by
+          // WebCodecs has left the downstream queue. Coalesce bursts on mobile.
+          received++
+          if (!receiptTimer) receiptTimer = setTimeout(() => {
+            receiptTimer = null
+            if (socket === ws) send({ type: 'received', through: received })
+          }, 35)
+          decode(event.data); return
+        }
         let msg
         try { msg = JSON.parse(event.data) } catch { return }
         if (msg.type === 'ready') update(msg)
         else if (msg.type === 'video') void configure(msg)
-        else if (msg.type === 'pong' && msg.time === pingToken) { ping = performance.now() - pingSentAt; pingToken = null }
+        else if (msg.type === 'pong' && msg.time === pingToken) {
+          ping = performance.now() - pingSentAt; pingToken = null
+          if (Number.isSafeInteger(msg.dropped) && msg.dropped > 0) skipped += msg.dropped
+        }
         else if (msg.type === 'error') fail(msg.message || 'Mac 无法提供画面。')
         else if (msg.type === 'stopped') {
           // Host start replaces the prior capture; only explicit local revocation ends intent.
@@ -307,7 +321,8 @@ export function mountDesktop(api, toast) {
     if (!connected()) return
     if (pingToken !== null && performance.now() - pingSentAt > 12_000) { socket.close(); return }
     if (pingToken !== null) return
-    pingToken = Date.now(); pingSentAt = performance.now(); send({ type: 'ping', time: pingToken })
+    const time = Date.now()
+    if (send({ type: 'ping', time, through: received })) { pingToken = time; pingSentAt = performance.now() }
   }
   setInterval(() => {
     if (!wanted || !connected() || !visible()) return
@@ -319,9 +334,9 @@ export function mountDesktop(api, toast) {
     const now = performance.now(), seconds = Math.max(.01, (now - statsAt) / 1000)
     const fps = frameCount / seconds, mbps = byteCount * 8 / seconds / 1e6
     const dimensions = hasFrame ? `${playback ? media.videoWidth : canvas.width}×${playback ? media.videoHeight : canvas.height} · ` : ''
-    stats.textContent = `${dimensions}${fps.toFixed(0)} fps · ${mbps.toFixed(2)} Mbps · RTT ${ping === null ? '—' : `${Math.round(ping)} ms`}${droppedFrames ? ` · 丢 ${droppedFrames} 帧` : ''} · ${decoderMode} · ${controlling ? '可控制' : '仅查看'}`
-    stats.title = '帧率按实际绘制帧计数；静止桌面可能为 0。RTT 是连接往返时间，不是画面延迟。'
-    frameCount = byteCount = droppedFrames = 0; statsAt = now
+    stats.textContent = `${dimensions}${fps.toFixed(0)} fps · ${mbps.toFixed(2)} Mbps · RTT ${ping === null ? '—' : `${Math.round(ping)} ms`}${skipped ? ` · 限流 ${skipped} 帧` : ''}${droppedFrames ? ` · 解码丢 ${droppedFrames} 帧` : ''} · ${decoderMode} · ${controlling ? '可控制' : '仅查看'}`
+    stats.title = 'RTT 包含网络往返和排队时间。限流表示主机为避免画面积压而跳过帧。若反复限流，请降低画质。静止桌面的绘制帧率可能为 0。'
+    frameCount = byteCount = droppedFrames = skipped = 0; statsAt = now
     sendPing()
   }, 1000)
 

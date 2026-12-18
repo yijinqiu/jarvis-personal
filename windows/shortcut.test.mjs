@@ -69,6 +69,8 @@ test('双击脚本固定调用随包的 JScript，成功路径无需输入', () 
   assert.match(launcher, /cscript\.exe" \/\/NoLogo "%~dp0Shortcut\.js"/);
   assert.doesNotMatch(launcher, /set\s+\/p|%\*|%[1-9]/i);
   assert.doesNotMatch(source, /StdIn|WScript\.Arguments|ReadLine|\.Run\(|\.Exec\(|prompt\(/i);
+  assert.equal(app, "https://relay.example.com/jarvis/");
+  assert.ok(launcher.includes(app), "配置后的命令行提示与快捷方式应指向同一入口");
   assert.deepEqual(source.match(/https?:\/\/[^"]+/g), [app]);
 });
 

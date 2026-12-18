@@ -93,7 +93,7 @@ while True: time.sleep(.05)
         self.assertIn("Host: invalid.example", calls[3])
 
     def test_wildcard_even_alongside_loopback_is_rejected(self):
-        for address in ("*:47834", "0.0.0.0:47834", "192.168.1.2:47834", "[::]:47834"):
+        for address in ("*:47834", "0.0.0.0:47834", "192.0.2.2:47834", "[::]:47834"):
             self.env["TEST_LISTEN"] = f"p123\nn127.0.0.1:47834\nn{address}"
             result = self.run_check()
             self.assertNotEqual(result.returncode, 0, address)
@@ -185,24 +185,28 @@ sys.exit(255)
         host_key = self.tmp / "disposable-host-fixture"
         subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(host_key)],
                        check=True, capture_output=True, timeout=5)
-        result = subprocess.run(["/usr/sbin/sshd", "-T", "-f", str(ROOT / "sshd-match.conf"),
-                                 "-o", f"HostKey={host_key}",
-                                 "-C", "user=jarvis-tunnel,host=relay.invalid,addr=192.0.2.1"],
-                                text=True, capture_output=True, timeout=5)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        options = dict(line.split(" ", 1) for line in result.stdout.splitlines() if " " in line)
+        def effective(user):
+            result = subprocess.run(["/usr/sbin/sshd", "-T", "-f", str(ROOT / "sshd-match.conf"),
+                                     "-o", f"HostKey={host_key}",
+                                     "-C", f"user={user},host=relay.invalid,addr=192.0.2.1"],
+                                    text=True, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return dict(line.split(" ", 1) for line in result.stdout.splitlines() if " " in line)
+        options = effective("jarvis-tunnel")
         expected = {"allowtcpforwarding": "remote", "gatewayports": "no",
                     "permitlisten": "127.0.0.1:14784", "permitopen": "none",
                     "maxsessions": "0", "permittty": "no", "passwordauthentication": "no",
+                    "clientaliveinterval": "15", "clientalivecountmax": "3",
                     "allowagentforwarding": "no", "allowstreamlocalforwarding": "no"}
         for key, value in expected.items():
             self.assertEqual(options[key], value, key)
+        self.assertEqual(effective("unrelated-user")["clientaliveinterval"], "0")
 
     def test_nginx_allowlist_denies_admin_and_unknown_routes(self):
         # Static policy guard, not a replacement for nginx -t.
         config = (ROOT / "nginx.conf").read_text()
         blocks = re.findall(r"^    location (.*?) \{\n(.*?)^    \}", config, re.M | re.S)
-        self.assertEqual(len(blocks), 9)
+        self.assertEqual(len(blocks), 10)
         self.assertEqual(blocks[-1][0], "~ ^/jarvis/")
         self.assertIn("return 404;", blocks[-1][1])
         def matching_block(path):
@@ -215,10 +219,19 @@ sys.exit(255)
             return ""
         include = "include /etc/nginx/jarvis/proxy.inc;"
         origin = 'if ($http_origin != "https://relay.example.com") { return 403; }'
-        for asset in ("", "index.html", "app.js", "app.css", "pixel.js", "approval.js", "pad.js", "jobs.js", "delivery.js", "models.js", "desktop.js",
+        entry = matching_block("/jarvis/")
+        self.assertEqual(entry, matching_block("/jarvis/index.html"))
+        for directive in ("proxy_intercept_errors on;", "error_page 502 503 504 =503 @jarvis_reconnect;"):
+            self.assertIn(directive, entry)
+            self.assertEqual(config.count(directive), 1)
+        for selector, block in blocks:
+            if block != entry:
+                self.assertNotRegex(block, r"(?m)^\s*(?:error_page|proxy_intercept_errors)\s", selector)
+        for asset in ("", "index.html", "app.js", "app.css", "pixel.js", "approval.js", "task-push.js", "pad.js", "jobs.js", "delivery.js", "models.js", "desktop.js",
                       "voice.js", "voice.css", "console.js", "console.css", "sw.js", "manifest.webmanifest",
                       "icon-192.png", "icon-512.png", "touch.png", "fonts/pixel.woff2"):
             block = matching_block("/jarvis/" + asset)
+            self.assertEqual(block == entry, asset in ("", "index.html"), asset)
             self.assertIn(include, block, asset)
             self.assertIn("if ($request_method != GET)", block)
             self.assertIn('if ($http_origin !~ "^(https://relay[.]example[.]com)?$")', block)
@@ -251,14 +264,43 @@ sys.exit(255)
         for route in ("enroll", "approver", "relay", "pin", "pair", "cancel-pair", "revoke", "network",
                       "projects", "monitor", "desktop-settings", "house", "unknown", "me/extra", "manage-admin"):
             self.assertNotIn(include, matching_block("/jarvis/api/" + route), route)
-        for path in ("/", "/portfolio/", "/jarvis", "/api/me", "/stream", "/api/enroll", "/jarvis/private.key",
-                     "/jarvis/api/", "/jarvis/stream/", "/jarvis/fonts/other.woff2", "/jarvis/index.html.bak"):
+        for path in ("/", "/unrelated/", "/jarvis", "/api/me", "/stream", "/api/enroll", "/jarvis/private.key",
+                     "/jarvis/api/", "/jarvis/stream/", "/jarvis/fonts/other.woff2", "/jarvis/index.html.bak",
+                     "/jarvis/indexXhtml", "/jarvis/@jarvis_reconnect", "/@jarvis_reconnect"):
             self.assertNotIn(include, matching_block(path), path)
+
+    def test_nginx_retry_page_is_private_static_and_only_for_entry_get(self):
+        config = (ROOT / "nginx.conf").read_text()
+        block = re.search(r"^location @jarvis_reconnect \{\n(.*?)^\}", config, re.M | re.S).group(1)
+        for directive in ("internal;", "access_log off;", "error_log /dev/null crit;", "server_tokens off;",
+                          'if ($http_host != "relay.example.com") { return 444; }',
+                          'if ($ssl_server_name != "relay.example.com") { return 444; }',
+                          'if ($request_method != GET) { return 405; }',
+                          'if ($http_origin !~ "^(https://relay[.]example[.]com)?$") { return 403; }',
+                          "default_type text/html;", "charset utf-8;",
+                          'add_header Cache-Control "private, no-store" always;',
+                          "add_header Retry-After 6 always;", "add_header X-Content-Type-Options nosniff always;",
+                          "add_header X-Frame-Options DENY always;", "add_header Referrer-Policy no-referrer always;",
+                          "add_header Content-Security-Policy \"default-src 'none'; base-uri 'none'; "
+                          "frame-ancestors 'none'; form-action 'none'\" always;"):
+            self.assertIn(directive, block)
+        guard = re.search(r'if \(\$request_uri !~ "([^"]+)"\)', block).group(1)
+        for path in ("/jarvis/", "/jarvis/index.html", "/jarvis/?v=1", "/jarvis/index.html?q=x"):
+            self.assertRegex(path, guard)
+        for path in ("/", "/jarvis", "/jarvis/app.js", "/jarvis//", "/jarvis/%69ndex.html", "/jarvis/api/send",
+                     "/jarvis/stream", "/jarvis/index.html.bak", "/jarvis/indexXhtml"):
+            self.assertNotRegex(path, guard)
+        self.assertNotRegex(block, r"(?m)^\s*(proxy_pass|include|rewrite|error_page)\s")
+        page = re.search(r"return 503 '([^']+)';", block).group(1)
+        self.assertIn('<meta http-equiv="refresh" content="6;url=/jarvis/">', page)
+        self.assertIn('<a href="/jarvis/">立即重连</a>', page)
+        self.assertNotRegex(page, r"(?i)\$|<script|<form|https?://")
 
     def test_host_subpath_and_header_boundaries(self):
         config = (ROOT / "nginx.conf").read_text()
         proxy = (ROOT / "proxy.inc").read_text()
-        self.assertEqual(re.findall(r"^location (.*?) \{", config, re.M), ["= /jarvis", "^~ /jarvis/"])
+        self.assertEqual(re.findall(r"^location (.*?) \{", config, re.M),
+                         ["= /jarvis", "^~ /jarvis/", "@jarvis_reconnect"])
         redirect = config.split("location ^~ /jarvis/")[0]
         self.assertIn("return 308 https://relay.example.com/jarvis/;", redirect)
         for block in (redirect, proxy):

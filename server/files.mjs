@@ -80,7 +80,7 @@ function resolvePath(roots, cwd, path, listing = false) {
 
 async function snapshot(path, limit) {
   const before = path.inspect();
-  if (before.size > limit) fail(413, limit === MiB ? '文本编辑限 1 MB' : '文件传输限 32 MB');
+  if (before.size > limit) fail(413, limit === MiB ? '文本编辑限 1 MB' : limit === TRANSFER_LIMIT ? '文件传输限 32 MB' : '会话图片预览限 12 MB');
   const handle = await open(path.target, fs.O_RDONLY | noFollow | fs.O_NONBLOCK);
   try {
     if (!unchanged(before, await handle.stat({ bigint: true }))) changed();
@@ -207,6 +207,10 @@ export class Files {
       await publish(resolvePath(this.#roots, cwd, path), buffer);
       return { size: buffer.length };
     });
+  }
+
+  previewImage(cwd, path) {
+    return safely(async () => (await snapshot(resolvePath(this.#roots, cwd, path), 12 * MiB)).bytes);
   }
 
   download(cwd, path) {

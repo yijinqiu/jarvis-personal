@@ -40,6 +40,9 @@ try {
   assert.equal(await page.locator('#draft').inputValue(), '整理：检查今天的项目');
   await page.getByRole('button', { name: '使用原文', exact: true }).click();
   assert.equal(await page.locator('#draft').inputValue(), '检查今天的项目');
+  await page.getByRole('button', { name: '使用整理稿', exact: true }).click();
+  assert.equal(await page.locator('#draft').inputValue(), '整理：检查今天的项目');
+  await page.getByRole('button', { name: '使用原文', exact: true }).click();
   await page.mouse.move(x, y); await page.mouse.down(); await page.waitForFunction(() => binding.state === 'listening');
   await page.mouse.move(x, y - 90); await page.mouse.up();
   assert.equal(await page.evaluate(() => binding.state), 'idle');

@@ -7,7 +7,10 @@ import struct
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-HOST = pathlib.Path(os.environ.get("JARVIS_BUILD_DIR", ROOT / "build")) / "JarvisHost.app/Contents/MacOS/JarvisHost"
+BUILD = pathlib.Path(os.environ.get("JARVIS_BUILD_DIR", ROOT / "build"))
+if BUILD.name != "Jarvis.noindex":
+    BUILD /= "Jarvis.noindex"
+HOST = BUILD / "JarvisHost-test"
 
 
 def packets(data):

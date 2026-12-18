@@ -94,12 +94,12 @@ export class Access {
   }
   device(id,local) {
     if(local&&this.windowDevice?.id===id&&id)return this.windowDevice
-    return this.state.devices.find(d=>d.id===id&&d.admin===local)
+    return this.state.devices.find(d=>d.id===id&&(d.scope==='watch'?local===false:d.admin===local))
   }
   // Only the authenticated Mac administration route can change this grant.
   setApprover(id,enabled) {
     const target=this.device(id,false)
-    if(!target||typeof enabled!=='boolean')fail('请选择已配对的控制设备')
+    if(!target||target.scope==='watch'||typeof enabled!=='boolean')fail('请选择已配对的控制设备')
     const devices=this.state.devices.map(d=>d===target?{...d,approver:enabled}:d)
     this.save({...this.state,devices})
     if(!enabled)this.#dropReviews(id)
@@ -107,16 +107,29 @@ export class Access {
   }
   setManager(id,enabled){
     const target=this.device(id,false)
-    if(!target||typeof enabled!=='boolean')fail('请选择已配对的管理设备')
-    const devices=this.state.devices.map(d=>d===target?{...d,manager:enabled}:d)
+    if(!target||target.scope==='watch'||typeof enabled!=='boolean')fail('请选择已配对的管理设备')
+    const changed={...target,manager:enabled}
+    if(!enabled||target.manager!==true)delete changed.relayAndroid
+    const devices=this.state.devices.map(d=>d===target?changed:d)
     this.save({...this.state,devices})
     if(!enabled)this.#dropReviews(id)
     return {id,manager:enabled}
   }
+  setRelayAndroid(id,enabled,origin){
+    if(typeof id!=='string'||!id||typeof enabled!=='boolean')fail('请选择中继管理设备及安卓权限。')
+    const target=this.device(id,false)
+    if(!origin||target?.origin!==origin||target.scope||target.manager!==true)
+      fail('只能为已配对的中继管理设备设置安卓权限。',403)
+    const changed={...target}
+    if(enabled)changed.relayAndroid=true
+    else delete changed.relayAndroid
+    this.save({...this.state,devices:this.state.devices.map(d=>d===target?changed:d)})
+    return {id,relayAndroid:enabled}
+  }
   canApprove(device) {
     if(!device?.id)return false
     const current=this.device(device.id,device.admin===true)
-    return !!current&&sameKey(current.key,device.key)&&(current.admin===true||current.approver===true||current.manager===true)
+    return !!current&&current.scope!=='watch'&&sameKey(current.key,device.key)&&(current.admin===true||current.approver===true||current.manager===true)
   }
   #dropReviews(id) {
     for(const request of this.#approvals.values()){
@@ -132,8 +145,10 @@ export class Access {
   #alreadyRegistered(key) {
     return sameKey(key,this.windowDevice?.key)||this.state.devices.some(d=>sameKey(key,d.key))
   }
-  startApproval({name,key},origin) {
+  startApproval({name,key,scope},origin) {
     this.prune()
+    if(scope!==undefined&&scope!=='watch')fail('设备授权范围无效')
+    const limits=scope==='watch'?{scope}:{}
     if(!validOrigin(origin))fail('请使用有效的网页入口',403)
     if(typeof name!=='string'||name.length>80||!/\p{L}/u.test(name)
        ||!/^[\p{L}\p{M}\p{N} ._()（）\-—·’']{1,40}$/u.test(name.trim()))
@@ -146,8 +161,8 @@ export class Access {
     let code
     do {code=String(randomInt(100000000)).padStart(8,'0')} while(active.some(r=>r.code===code))
     const secret=random(),expires=Date.now()+approvalLifetime
-    this.#approvals.set(secret,{...pub,code,name:name.trim(),origin,expires,status:'pending',reviewed:new Set()})
-    return {code,secret,expires}
+    this.#approvals.set(secret,{...pub,...limits,code,name:name.trim(),origin,expires,status:'pending',reviewed:new Set()})
+    return {code,secret,expires,...limits}
   }
   #lookup(code,device) {
     this.prune()
@@ -167,12 +182,13 @@ export class Access {
     const request=this.#lookup(code,device)
     request.reviewed.add(device.id)
     const {name,origin,expires,fingerprint}=request
-    return {code,name,origin,expires,fingerprint}
+    return {code,name,origin,expires,fingerprint,...(request.scope?{scope:request.scope}:{})}
   }
   decideApproval({code,fingerprint,approve,manager=false},device) {
     if(typeof manager!=='boolean'||manager&&(!device?.admin||device.id!==this.windowDevice?.id))
       fail('仅 Mac 主窗口可指定管理设备',403)
     const request=this.#lookup(code,device)
+    if(request.scope==='watch'&&manager)fail('手表不能设为管理设备',403)
     if(!request.reviewed.has(device.id)||request.fingerprint!==fingerprint||typeof approve!=='boolean')
       fail('请先核对设备和指纹，再确认本次申请',403)
     if(approve&&this.#alreadyRegistered(request.key))fail('此设备密钥已登记',409)
@@ -193,30 +209,42 @@ export class Access {
         request.status='denied'
         return {status:'denied'}
       }
-      const device={id:random(),name:request.name,key:request.key,origin:request.origin,admin:false,at:Date.now(),...(request.manager?{manager:true}:{})}
+      // Older hosts match admin === false for a full remote controller.
+      // Leave that flag absent for a watch so a downgrade cannot elevate it.
+      const device={id:random(),name:request.name,key:request.key,origin:request.origin,at:Date.now(),
+        ...(request.scope?{scope:request.scope}:{admin:false}),...(request.manager?{manager:true}:{})}
       this.save({...this.state,devices:[...this.state.devices,device]})
       request.id=device.id
     }
     if(!this.device(request.id,false))return {status:'denied'}
-    return {status:'approved',id:request.id}
+    return {status:'approved',id:request.id,...(request.scope?{scope:request.scope}:{})}
   }
-  challenge({id},local,origin) {
+  challenge({id,parallel},local,origin) {
     this.prune()
     const device=this.device(id,local)
     if(!allowedAt(device,origin))fail('请重新配对设备',401)
-    const nonce=random()
-    this.pending.set(id,{nonce,origin:origin??device.origin,expires:Date.now()+60000})
+    // Every current window signs its own nonce. A suspended window must not
+    // block the other windows. Old clients still use one unnamed challenge.
+    const nonce=random(),now=Date.now(),expires=now+60000,entry=origin??device.origin
+    const previous=this.pending.get(id)
+    const requests=previous&&previous.origin===entry?previous.requests.filter(r=>
+      r.expires>now&&(parallel===true||r.parallel)):[]
+    requests.push({nonce,expires,parallel:parallel===true})
+    this.pending.set(id,{origin:entry,expires,requests:requests.slice(-8)})
     return {nonce}
   }
-  login({id,signature},local,origin) {
-    const request=this.pending.get(id),d=this.device(id,local)
-    if(!request||!matchesOrigin(request,origin)||!allowedAt(d,origin))fail('设备签名校验失败',401)
-    this.pending.delete(id)
+  login({id,nonce,signature},local,origin) {
+    const pending=this.pending.get(id),d=this.device(id,local)
+    if(!pending||!matchesOrigin(pending,origin)||!allowedAt(d,origin))fail('设备签名校验失败',401)
+    const index=pending.requests.findIndex(r=>r.parallel?r.nonce===nonce:nonce===undefined)
+    if(index<0)fail('设备签名校验失败',401)
+    const [request]=pending.requests.splice(index,1)
+    if(!pending.requests.length)this.pending.delete(id)
     if(request.expires<=Date.now()||!verify('sha256',Buffer.from('jarvis-v1:'+id+':'+request.nonce),
       {key:createPublicKey({key:d.key,format:'jwk'}),dsaEncoding:'ieee-p1363'},Buffer.from(signature,'base64url')))
       fail('设备签名校验失败',401)
     const token=random()
-    this.sessions.set(token,{id,origin:origin??request.origin,expires:Date.now()+3600000})
+    this.sessions.set(token,{id,origin:origin??pending.origin,expires:Date.now()+3600000})
     return {token}
   }
   check(token,local,origin) {
@@ -236,6 +264,7 @@ export class Access {
   ticket(id,origin) {
     this.prune()
     const device=this.device(id,false)||this.device(id,true)
+    if(device?.scope==='watch')fail('手表没有远控权限',403)
     if(!allowedAt(device,origin))fail('请重新配对设备',401)
     const ticket=random()
     this.tickets.set(ticket,{id,origin:origin??device.origin,expires:Date.now()+15000})

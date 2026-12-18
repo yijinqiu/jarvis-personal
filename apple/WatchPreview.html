@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>腕上贾维斯 · Apple Watch 交互预览</title>
+<style>
+  * {box-sizing:border-box}
+  :root {
+    --mint:#66efda;
+    --lilac:#b2a0ff;
+    --amber:#ffcc77;
+    --dim:#9ca7bc;
+    --face:"Avenir Next","PingFang SC","Microsoft YaHei",sans-serif;
+    --diameter:clamp(314px,min(35vw,51svh),464px);
+    color:#f6f9ff;
+    background:#080c13;
+    font:16px/1.4 var(--face);
+  }
+  body {margin:0;-webkit-text-size-adjust:100%}
+  button {
+    appearance:none;border:0;padding:0;margin:0;
+    font:inherit;color:inherit;cursor:pointer;
+    background:none;-webkit-tap-highlight-color:transparent;
+    touch-action:manipulation;
+  }
+  button:focus-visible {outline:2px solid var(--mint);outline-offset:3px}
+  svg {display:block;flex-shrink:0}
+  .symbols {position:absolute;width:0;height:0;overflow:hidden}
+  .icon {width:1.3em;height:1.3em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  [hidden] {display:none!important}
+  .studio {
+    min-height:max(650px,100svh);overflow:hidden;
+    display:grid;place-content:center;
+    grid-template-columns:clamp(320px,29vw,410px) var(--diameter);
+    grid-template-rows:auto auto auto;
+    column-gap:clamp(70px,13vw,220px);
+    background:
+      radial-gradient(ellipse 33% 60% at 75% 65%,#202c3b,transparent 97%),
+      radial-gradient(ellipse 40% 73% at 66% 25%,#343742 1%,#20273570 51%,transparent 84%),
+      linear-gradient(120deg,#070b12 17%,#0b111c 60%,#0a1019);
+  }
+  .intro,.scenes,.note {grid-column:1;position:relative;z-index:1}
+  .mark {display:flex;align-items:center;gap:11px;font-size:15px;font-weight:600;letter-spacing:-.025em;color:#bbc4d2}
+  .mark svg {width:34px;height:34px;border-radius:10px}
+  .mark strong {font-size:14px;letter-spacing:.18em;color:var(--mint);font-weight:700}
+  .mark span {padding-left:13px;border-left:1px solid #424856;line-height:1.15}
+  h1 {font-size:clamp(45px,4.35vw,66px);line-height:1.15;letter-spacing:-.04em;margin:23px 0 40px;font-weight:650}
+  .scenes {display:grid;gap:4px}
+  .scenes button {
+    --tint:var(--mint);
+    display:flex;align-items:center;gap:18px;min-height:clamp(75px,9.5svh,90px);
+    border-radius:20px;padding:12px 18px;text-align:left;
+    margin:0 -18px;color:#d5dce7;
+    transition:color .22s,background .22s,box-shadow .22s;
+  }
+  .scenes button[data-scene="siri"] {--tint:var(--lilac)}
+  .scenes button[data-scene="door"] {--tint:var(--amber)}
+  .scenes button[aria-pressed="true"] {
+    background:linear-gradient(105deg,color-mix(in srgb,var(--tint) 11%,transparent),#c4dbfa08);
+    box-shadow:0 0 0 1px color-mix(in srgb,var(--tint) 18%,transparent) inset;
+    color:white;
+  }
+  .glyph {width:42px;height:42px;display:grid;place-items:center;border-radius:50%;color:#aebacf;background:#abbde311}
+  .glyph svg {width:23px;height:23px}
+  [aria-pressed="true"] .glyph {background:var(--tint);color:#081619}
+  .scenes strong {display:block;font-size:18px;font-weight:600;letter-spacing:.02em}
+  .scenes small {display:block;color:var(--dim);font-size:14px;line-height:1.5;margin-top:4px}
+  .next {margin-left:auto;width:17px;height:17px;color:#566171}
+  [aria-pressed="true"] .next {color:var(--tint)}
+  .note {margin:35px 0 0;display:flex;align-items:center;gap:7px;font-size:12px;line-height:1.7;color:#8994a8}
+  .note svg {width:15px;height:15px}
+  .preview {grid-area:1/2/4/3;display:grid;place-items:center}
+
+  /* Dimensions below scale from the width of the watch case. */
+  .watch {
+    position:relative;isolation:isolate;
+    width:100em;height:117em;font-size:calc(var(--diameter) / 100);
+    user-select:none;-webkit-user-select:none;
+  }
+  .strap {
+    position:absolute;z-index:-2;inset:-100svh 13.5%;
+    border-radius:3em;background:#242a32;overflow:hidden;
+    box-shadow:-.6em 0 .7em #03060852,1em .6em 1em #020408b5,5em 6em 9em #0009;
+  }
+  .weave {position:absolute;inset:0;width:100%;height:100%;opacity:.91}
+  .strap::before,.strap::after,.shell::before,.glass::after,.crown::after {
+    content:"";position:absolute;inset:0;pointer-events:none
+  }
+  .strap::before {
+    z-index:1;
+    background:
+      linear-gradient(90deg,#0203048a,#e7decd24 2%,transparent 5%,#f8ffff0a 9%,transparent 40%,#0002 85%,#20232b60 97%,#0007),
+      linear-gradient(90deg,#fff1,transparent 25%,#060c161a 60%,#0e142022 90%);
+    box-shadow:inset -.5em 0 1em #0007,inset .3em 0 .25em #d4ddff24;
+  }
+  .strap::after {
+    background:linear-gradient(to bottom,#010409b5,#060b1208 calc(50% - 76em),#000d calc(50% - 57em),
+               #000e calc(50% + 57em),#06101a14 calc(50% + 85em),#070911b3);
+  }
+  .crown,.side {
+    position:absolute;z-index:-1;right:-4.6em;top:23em;
+    width:10em;height:21em;border-radius:2em 3.5em 3.5em 2em;
+    background:
+       linear-gradient(90deg,#05070b 35%,#323232 43%,#f0dcca 48%,#2c3038 53%,transparent 53%),
+       linear-gradient(#303740,#a6a39c 9%,#e0d9c8 19%,#727274 36%,#535256 50%,#222026 85%,#626266 97%,#252529);
+    box-shadow:1em 1em 2em #0008;
+  }
+  .crown::after {
+    left:56%;right:8%;border-radius:10% 50% 50% 10%;
+    background:repeating-linear-gradient(0deg,#18151bba 0 .24em,#eee8dc45 .32em .45em,transparent .5em .8em);
+  }
+  .side {
+    top:69em;right:-1.6em;width:4.5em;height:26em;
+    background:linear-gradient(90deg,#141519 55%,#06070b 66%,#7d7a74 81%,#312e30 92%,#101319);
+    border-radius:1.7em;
+  }
+  .shell {
+    position:absolute;inset:0;border-radius:27em;
+    background:conic-gradient(from -42deg,#ffe7c5,#a6a29c 5%,#595959 12%,#444447 19%,#d6c8b3 22%,#5c5c5c 27%,#28282a 33%,#9f9689 41%,#49494b 44%,#161719 48%,#585454 50%,#15161a 61%,#8f8a81 69%,#4f5154 76%,#383838 85%,#a79e93 94%,#ffe7c5);
+    box-shadow:inset 0 0 .35em .18em #eee9dc52,0 0 .2em .1em #16191c,2em 5em 5em #0009,-1em 0 8em #1113194d;
+  }
+  .shell::before {
+    inset:.7em;border-radius:26.3em;
+    background:conic-gradient(from -46deg,#f4e3cd,#afa79a 8%,#6c6b68 15%,#6c6762 19%,#a59f98 24%,#493f3f 29%,#171921 35%,#373533 47%,#25282a 52%,#6b6761 57%,#3b3939 63%,#141519 70%,#606363 79%,#535253 85%,#f4e3cd);
+    box-shadow:inset 0 0 .45em #0b0c0fd9;
+  }
+  .glass {
+    position:absolute;inset:2.45em;border-radius:25em;background:#000;
+    box-shadow:0 0 0 .33em #030305,0 .5em .5em .12em #d0c4ac75,0 -.2em .4em #fff4eb85;
+  }
+  .glass::after {
+    border-radius:inherit;
+    background:linear-gradient(134deg,#e0f3ff38,#deefff06 20%,transparent 30%),
+               radial-gradient(ellipse 30% 25% at 9% 3%,#fff2de40,transparent 77%);
+    box-shadow:inset .6em .68em .8em #fcf6ed4d,inset 1.4em 1.8em 2.4em #aaaeb41f,
+               inset -.6em -.5em .75em #a5b8cb30,inset -.3em -.1em .3em #d2d7e224;
+  }
+  .display {
+    position:absolute;inset:6.6em 6.5em;border-radius:21em;
+    display:grid;grid-template-rows:14em 1fr;align-items:center;
+    color:white;font-family:"Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;
+    font-variant-numeric:tabular-nums;
+  }
+  .status {display:flex;align-items:center;justify-content:space-between;padding:1em 6.5em 0}
+  .status button {display:flex;align-items:center;gap:1.25em;height:12em;border-radius:5em}
+  .status button:disabled {cursor:default}
+  .status button:enabled::before {
+    content:"";width:2.4em;height:2.4em;border:solid var(--mint);border-width:0 0 .75em .75em;
+    transform:rotate(45deg);margin-right:-.25em;
+  }
+  .status svg {width:8.5em;height:8.5em;border-radius:2em}
+  .status b {font:700 4.45em/1 var(--face);letter-spacing:.09em;color:var(--mint)}
+  .status time {font-size:6.15em;font-weight:550;letter-spacing:-.03em}
+  .page {
+    height:100%;display:flex;flex-direction:column;align-items:center;
+    gap:2.5em;padding:1.6em 1.4em 3em;
+    animation:enter .29s cubic-bezier(.2,.7,.25,1) both
+  }
+  .stats {display:flex;align-items:center;gap:5em;flex:1}
+  .count {
+    position:relative;display:grid;place-items:center;
+    width:32em;height:32em;border-radius:50%;
+    background:radial-gradient(circle,#122d29,#061513 66%,#66efda22);
+  }
+  .count svg {position:absolute;inset:0;height:100%;width:100%;animation:spin 12s linear infinite}
+  .count strong {font-size:18em;line-height:1;font-weight:500;color:var(--mint)}
+  .stats h2 {font-size:8em;line-height:1.2;margin:0;letter-spacing:-.035em;font-weight:600}
+  .last {display:flex;align-items:center;gap:1.2em;margin:2.2em 0 0;color:#adb9ba}
+  .last svg {width:5em;height:5em;color:var(--mint)}
+  .last span {font-size:4.85em;font-weight:500;letter-spacing:-.03em}
+  .row {
+    border-radius:10em;background:#1c1d21;display:flex;align-items:center;
+    gap:3em;width:100%;padding:0 5.1em;height:18.5em;justify-content:flex-start;
+    transition:background .15s,transform .15s;
+  }
+  .row .icon {width:7em;height:7em;color:var(--mint);stroke-width:2}
+  .row span {font-size:6em;font-weight:500;line-height:1.3}
+  .row .icon.voice {color:var(--lilac)}
+  .row .icon.next {width:5em;height:5em;color:#86878b;stroke-width:3}
+  .row:active {transform:scale(.96)}
+  .switch {
+    margin-left:auto;width:15.4em;border-radius:6em;height:9em;
+    background:#4b4a51;padding:1em;transition:background .18s;
+  }
+  .switch::after {
+    content:"";display:block;border-radius:50%;height:7em;width:7em;background:#fff;
+    box-shadow:0 .3em .8em #0004;transition:transform .22s;
+  }
+  [aria-checked="true"] .switch {background:#29ba87}
+  [aria-checked="true"] .switch::after {transform:translateX(6.4em)}
+  .detail {text-align:center;justify-content:space-between}
+  .art {height:24em;width:100%;display:grid;place-items:center}
+  .art .icon {width:19em;height:19em;stroke-width:1.45;color:var(--amber)}
+  .art .big-check {width:21em;height:21em;color:var(--mint);filter:drop-shadow(0 0 2.5em #52d6b94d)}
+  .art .silent {color:#aab1c0}
+  .art .wave {height:100%;width:62em}
+  .detail p,.detail h2 {margin:0;line-height:1.4}
+  .detail h2 {font-size:7.8em;letter-spacing:-.03em;font-weight:600}
+  .detail .phrase {font-size:6.05em;letter-spacing:-.04em}
+  .detail p {color:#aeb3be;font-size:5.1em;margin-top:.38em;line-height:1.4}
+  #door p {font-size:4.85em}
+  #siri .art {height:17em}
+  #siri p {color:var(--lilac);font-size:5.1em;white-space:pre-line;min-height:2.8em;display:grid;align-items:center}
+  .row.action {justify-content:center;background:#173b35;color:var(--mint)}
+  #siri .row {height:17em}
+  #siri .row span {font-size:5.8em}
+  #siri .row .icon {color:inherit;width:6em;height:6em}
+  #siri #toggleVoice {color:#d7caff;background:#2c2343}
+  #siri [data-scene="door"] {color:#e8ecf4;background:#1c1d21}
+  #door .row {color:var(--amber);background:#392912}
+  @media(hover:hover) {
+    .scenes button:hover {background-color:#c3daf010;color:white}
+    .row:hover {filter:brightness(1.28)}
+    .status button:enabled:hover {filter:brightness(1.35)}
+  }
+  @keyframes enter {from {opacity:0;transform:translateY(1.6em) scale(.97)}}
+  @keyframes spin {to {transform:rotate(360deg)}}
+  @keyframes tap {30% {transform:translateX(-.7%)} 62% {transform:translateX(.7%)}}
+  .watch:has(#alert:not([hidden])) {animation:tap .13s 2}
+  @media (max-width:960px) {
+    .studio {column-gap:9vw;grid-template-columns:310px var(--diameter)}
+    .scenes small {font-size:13px}
+  }
+  @media (max-width:780px) {
+    :root {--diameter:clamp(252px,min(74vw,37svh),355px)}
+    .studio {
+      grid-template-columns:min(100% - 36px,440px);grid-template-rows:auto auto auto auto;
+      min-height:100svh;column-gap:0;padding:24px 0 max(18px,env(safe-area-inset-bottom));
+      background:radial-gradient(ellipse 86% 39% at 53% 37%,#2c3241,#0c121c 76%,#080c13);
+    }
+    .intro {display:flex;justify-content:space-between;align-items:center}
+    .mark {font-size:12px;gap:7px}
+    .mark strong {display:none}
+    .mark span {padding:0;border:0}
+    .mark svg {width:26px;height:26px;border-radius:7px}
+    h1 {margin:0;font-size:24px}
+    .preview {grid-area:2/1;height:calc(var(--diameter) * 1.67)}
+    .strap {inset:-24em 13.5%;mask-image:linear-gradient(transparent,#000 12% 88%,transparent)}
+    .scenes {grid-template-columns:1fr 1fr;gap:8px}
+    .scenes button {margin:0;gap:9px;min-height:53px;padding:8px 10px;border-radius:17px;background:#fff1}
+    .glyph {width:31px;height:31px}
+    .glyph svg {width:18px;height:18px}
+    .scenes strong {font-size:15px}
+    .scenes .next,.scenes small {display:none}
+    .note {font-size:11px;justify-content:center;margin-top:18px}
+  }
+  @media (max-width:780px) and (max-height:650px) {
+    .studio {padding-block:14px max(14px,env(safe-area-inset-bottom))}
+    .strap {inset:-10em 13.5%}
+    .preview {height:calc(var(--diameter) * 1.42)}
+    .note {margin-top:12px}
+  }
+  @media (prefers-reduced-motion:reduce) {
+    *,*::before,*::after {animation:none!important;transition:none!important}
+  }
+</style>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="robot" viewBox="0 0 32 32" shape-rendering="crispEdges">
+    <path fill="#121026" d="M0 0h32v32H0z"/>
+    <path fill="#6557a4" d="M5 14h22v11h-2v2H7v-2H5z"/>
+    <path fill="#ffcb62" d="M14 4h4v4h-4zM3 14h2v7H3zM27 14h2v7h-2z"/>
+    <path fill="#66efda" d="M15 8h2v2h8v2h2v11h-2v2H7v-2H5V12h2v-2h8z"/>
+    <path fill="#b4fff0" d="M7 10h18v2H7z"/>
+    <path fill="#191736" d="M8 14h16v7H8z"/>
+    <path fill="#66efda" d="M11 15h2v4h-2zM19 15h2v4h-2z"/>
+    <path fill="#ffcb62" d="M9 19h2v1H9zM21 19h2v1h-2z"/>
+    <path fill="#25273f" d="M14 22h4v1h-4z"/>
+  </symbol>
+  <symbol id="progress" viewBox="0 0 24 24">
+    <path d="M10 3a9 9 0 1 0 11 11M14 3l2 .7m3.2 2.4 1.2 2.3M8 12l3 3 5-6"/>
+  </symbol>
+  <symbol id="bell" viewBox="0 0 24 24">
+    <path d="M12 3a6 6 0 0 0-6 6v1.4c0 1.6-.4 3.1-1.6 4.6-1 1.3-.5 2.4 1.1 2.4h13c1.6 0 2.1-1.1 1.1-2.4A7 7 0 0 1 18 10.4V9a6 6 0 0 0-6-6ZM10 20a2.3 2.3 0 0 0 4 0"/>
+  </symbol>
+  <symbol id="voice" viewBox="0 0 24 24">
+    <path d="M2.5 10v4m4.7-8v12M12 2v20m4.8-14v8m4.7-6v4"/>
+  </symbol>
+  <symbol id="entry" viewBox="0 0 24 24">
+    <path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16M3 21h18M14.5 12v1"/>
+  </symbol>
+  <symbol id="check" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="9.5"/><path d="m7.5 12.3 3 3 6-6.5"/>
+  </symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.2"/></symbol>
+</svg>
+
+<main class="studio">
+  <header class="intro">
+    <div class="mark"><svg aria-hidden="true"><use href="#robot"/></svg><strong>JARVIS</strong><span>Apple Watch</span></div>
+    <h1>腕上贾维斯</h1>
+  </header>
+  <nav class="scenes" aria-label="切换演示场景">
+    <button type="button" data-scene="home" aria-pressed="true">
+      <span class="glyph"><svg class="icon" aria-hidden="true"><use href="#progress"/></svg></span>
+      <span><strong>任务进度</strong><small>查看进行中的任务数和最近结果</small></span>
+      <svg class="icon next" aria-hidden="true"><use href="#next"/></svg>
+    </button>
+    <button type="button" data-scene="alert" aria-pressed="false">
+      <span class="glyph"><svg class="icon" aria-hidden="true"><use href="#bell"/></svg></span>
+      <span><strong>完成提醒</strong><small>手腕轻震，通知隐藏任务内容</small></span>
+      <svg class="icon next" aria-hidden="true"><use href="#next"/></svg>
+    </button>
+    <button type="button" data-scene="siri" aria-pressed="false">
+      <span class="glyph"><svg class="icon" aria-hidden="true"><use href="#voice"/></svg></span>
+      <span><strong>Siri 查询</strong><small>抬腕说「查看贾维斯任务进度」</small></span>
+      <svg class="icon next" aria-hidden="true"><use href="#next"/></svg>
+    </button>
+    <button type="button" data-scene="door" aria-pressed="false">
+      <span class="glyph"><svg class="icon" aria-hidden="true"><use href="#entry"/></svg></span>
+      <span><strong>单元门</strong><small>用 Siri 打开亲邻开门，再点选单元门</small></span>
+      <svg class="icon next" aria-hidden="true"><use href="#next"/></svg>
+    </button>
+  </nav>
+  <p class="note"><svg class="icon" aria-hidden="true"><use href="#info"/></svg>交互预览使用演示数据，不会录音或开门</p>
+
+  <section class="preview" aria-label="Apple Watch 交互预览">
+    <div class="watch">
+      <div class="strap" aria-hidden="true">
+        <svg class="weave" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="thread" x1="0" y1="1" x2=".6" y2="0">
+              <stop stop-color="#10151b"/><stop offset=".49" stop-color="#38404b"/>
+              <stop offset=".8" stop-color="#59616a"/><stop offset="1" stop-color="#252931"/>
+            </linearGradient>
+            <pattern id="knit" width="8" height="8" patternUnits="userSpaceOnUse">
+              <rect width="8" height="8" fill="#0a0d10"/>
+              <path d="m-1 1 6 6m-2-10 6 6m-6 2 6 6" stroke="url(#thread)" stroke-width="3.9"/>
+              <path d="m-1 6 4-4m2 4 4-4M3 10l3-3m-3-5 3-3" stroke="url(#thread)" stroke-width="3.35" stroke-linecap="round"/>
+              <path d="m0 3 2-2m2 5 2-2" stroke="#88919d" stroke-width=".55" opacity=".7"/>
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#knit)"/>
+        </svg>
+      </div>
+      <div class="crown" aria-hidden="true"></div><div class="side" aria-hidden="true"></div>
+      <div class="shell" aria-hidden="true"><div class="glass"></div></div>
+      <div class="display">
+        <div class="status">
+          <button type="button" data-scene="home" id="brand" aria-label="返回任务进度" disabled>
+            <svg aria-hidden="true"><use href="#robot"/></svg><b>JARVIS</b>
+          </button>
+          <time>10:09</time>
+        </div>
+        <div aria-live="polite" aria-atomic="true" style="height:100%">
+          <section class="page" id="home" aria-label="任务进度">
+            <div class="stats">
+              <div class="count">
+                <svg aria-hidden="true" viewBox="0 0 100 100" fill="none">
+                  <circle cx="50" cy="50" r="47" stroke="#1f4944" stroke-width="4"/>
+                  <circle cx="50" cy="50" r="47" stroke="#66efda" stroke-width="4" stroke-linecap="round" stroke-dasharray="62 86"/>
+                  <circle cx="50" cy="50" r="38" stroke="#52b5aa" stroke-width="3" stroke-dasharray="1.2 6.26"/>
+                </svg>
+                <strong id="running">2</strong>
+              </div>
+              <div>
+                <h2>进行中</h2>
+                <p class="last"><svg class="icon" aria-hidden="true"><use href="#check"/></svg><span id="last">10:08 已完成</span></p>
+              </div>
+            </div>
+            <button type="button" id="notify" class="row" role="switch" aria-checked="true">
+              <svg class="icon" aria-hidden="true"><use href="#bell"/></svg><span>完成提醒</span><i class="switch"></i>
+            </button>
+            <button type="button" class="row" data-scene="siri">
+              <svg class="icon voice" aria-hidden="true"><use href="#voice"/></svg><span>抬腕口令</span>
+              <svg class="icon next" aria-hidden="true"><use href="#next"/></svg>
+            </button>
+          </section>
+          <section class="page detail" id="alert" hidden>
+            <div class="art"><svg class="icon big-check" aria-hidden="true"><use href="#check"/></svg></div>
+            <div><h2>任务已完成</h2><p>请在手机或 Mac 上<br>查看结果。</p></div>
+            <button type="button" class="row action" data-scene="home"><span>查看进度</span></button>
+          </section>
+          <section class="page detail" id="silent" hidden>
+            <div class="art"><svg class="icon silent" aria-hidden="true"><use href="#bell"/></svg></div>
+            <div><h2>提醒已关闭</h2><p>开启后可预览<br>任务完成时的通知。</p></div>
+            <button type="button" class="row action" id="enable"><span>开启并预览</span></button>
+          </section>
+          <section class="page detail" id="siri" hidden>
+            <div class="art">
+              <svg class="wave" viewBox="0 0 170 66" aria-hidden="true" fill="none">
+                <defs>
+                  <linearGradient id="spectrum">
+                    <stop stop-color="#66efda"/><stop offset=".37" stop-color="#71c8ff"/>
+                    <stop offset=".7" stop-color="#b498ff"/><stop offset="1" stop-color="#f9b2db"/>
+                  </linearGradient>
+                </defs>
+                <g stroke="url(#spectrum)" stroke-width="4.6" stroke-linecap="round">
+                  <path d="M5 31v4m8-10v16m8-21v26m8-18v10m8-25v40m8-32v24m8-17v10m8-20v30m8-42v54m8-41v28m8-21v14m8-25v36m8-40v44m8-29v14m8-20v26m8-36v46m8-35v24m8-17v10m8-18v26m8-19v12m8-8v4"/>
+                </g>
+              </svg>
+            </div>
+            <div><h2 class="phrase" id="phrase">「查看贾维斯任务进度」</h2><p id="spoken"></p></div>
+            <button type="button" class="row action" id="toggleVoice">
+              <svg class="icon" aria-hidden="true"><use href="#bell"/></svg><span id="voiceLabel">模拟暂停提醒</span>
+            </button>
+            <button type="button" class="row action" data-scene="door">
+              <svg class="icon" aria-hidden="true"><use href="#entry"/></svg><span>查看开门口令</span>
+            </button>
+          </section>
+          <section class="page detail" id="door" hidden>
+            <div class="art"><svg class="icon" aria-hidden="true"><use href="#entry"/></svg></div>
+            <div><h2 class="phrase">抬腕说「打开亲邻开门」</h2>
+              <p>在官方手表 App 点选<br>已授权的单元门。<br>语音直开功能尚未确认。</p></div>
+            <button type="button" class="row action" data-scene="home"><span>返回任务进度</span></button>
+          </section>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+  const get = id => document.getElementById(id);
+  const enabled = () => get("notify").getAttribute("aria-checked") === "true";
+  function showVoiceReply(changed) {
+    const state = enabled() ? "恢复" : "暂停";
+    const count = get("running").textContent;
+    const time = get("last").textContent.slice(0, 5);
+    get("phrase").textContent = changed ? "「" + state + "贾维斯任务提醒」" : "「查看贾维斯任务进度」";
+    get("spoken").textContent = changed
+      ? "这块手表已" + state + "任务提醒。"
+      : "有 " + count + " 项任务在运行。\n上一项于 " + time + " 完成。";
+    get("voiceLabel").textContent = enabled() ? "模拟暂停提醒" : "模拟恢复提醒";
+  }
+  function showScene(scene) {
+    const screen = scene === "alert" && !enabled() ? "silent" : scene;
+    // A replay always refers to the same example task.
+    if (screen === "alert") {
+      get("running").textContent = "1";
+      get("last").textContent = "10:09 已完成";
+    }
+    if (screen === "siri") showVoiceReply(false);
+    document.querySelectorAll(".scenes button").forEach(button => {
+      button.setAttribute("aria-pressed", String(scene === button.dataset.scene));
+    });
+    const moveFocus = document.activeElement.closest(".display") && document.activeElement.matches(":focus-visible");
+    get("brand").disabled = screen === "home";
+    document.querySelectorAll(".page").forEach(page => {page.hidden = page.id !== screen});
+    if (moveFocus) get(screen).querySelector("button").focus({preventScroll:true});
+  }
+  document.querySelectorAll("[data-scene]").forEach(button => {
+    button.addEventListener("click", () => showScene(button.dataset.scene));
+  });
+  get("notify").addEventListener("click", () => get("notify").setAttribute("aria-checked", String(!enabled())));
+  get("toggleVoice").addEventListener("click", () => {
+    get("notify").setAttribute("aria-checked", String(!enabled()));
+    showVoiceReply(true);
+  });
+  get("enable").addEventListener("click", () => {
+    get("notify").setAttribute("aria-checked", "true");
+    showScene("alert");
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") showScene("home");
+  });
+</script>
+</body>
+</html>

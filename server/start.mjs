@@ -1,10 +1,12 @@
 import {execFile} from 'node:child_process'
-import {readFileSync,realpathSync,statSync,existsSync,mkdirSync,unlinkSync} from 'node:fs'
+import {existsSync,mkdirSync,unlinkSync} from 'node:fs'
 import {homedir} from 'node:os'
-import {join,basename,dirname} from 'node:path'
+import {join,dirname} from 'node:path'
 import {createServer,createConnection} from 'node:net'
+import {discoverProjects} from './project-catalog.mjs'
 import {createApp} from './app.mjs'
 import {Tunnel} from './tunnel.mjs'
+import {relayProbe} from './relay-probe.mjs'
 import {Tailnet,tailnetEnabled} from './tailnet.mjs'
 import {Desktop} from './desktop.mjs'
 import {Codex} from './codex.mjs'
@@ -15,33 +17,15 @@ const home=homedir()
 const state=join(home,'Library/Application Support/JarvisControl')
 const adminOrigin='http://127.0.0.1:47832'
 const socket=join(state,'control.sock')
-const binary=join(root,'build/JarvisHost.app/Contents/MacOS/JarvisHost')
+const binary=join(root,'build/Jarvis.noindex/JarvisHost.app/Contents/MacOS/JarvisHost')
 const desktop=new Desktop(binary)
 const quiet=process.argv.includes('--no-open')
 const macWindow=process.argv.includes('--mac-ui')&&!process.stdout.isTTY
 const headless=process.argv.includes('--no-host')
 mkdirSync(state,{recursive:true,mode:0o700})
-function projects() {
-  const allowed=new Map()
-  function add(path) {
-    try {
-      const cwd=realpathSync.native(path)
-      if(!statSync(cwd).isDirectory()||cwd!==path||!cwd.startsWith(home+'/')||cwd.includes('/.')||
-        cwd.startsWith(home+'/Library/')||cwd===root||root.startsWith(cwd+'/')||cwd.startsWith(root+'/')||
-        ['Documents','Downloads','Desktop','Library','Applications'].some(d=>cwd===join(home,d)))return
-      allowed.set(cwd,{cwd,name:basename(cwd)})
-    }catch{}
-  }
-  try {
-    const settings=JSON.parse(readFileSync(join(home,'.codex/.codex-global-state.json'),'utf8'))
-    for(const p of Object.values(settings['local-projects']||{}))for(const path of p.rootPaths||[])add(path)
-    for(const [key,paths] of Object.entries(settings))if(key.includes('saved-workspace-roots')&&Array.isArray(paths))paths.forEach(add)
-  }catch{}
-  const scratch=join(home,'Documents','贾维斯工作区')
-  if(!existsSync(scratch))mkdirSync(scratch,{recursive:true})
-  add(scratch)
-  return [...allowed.values()].reverse()
-}
+const scratch=join(home,'Documents','贾维斯工作区')
+if(!existsSync(scratch))mkdirSync(scratch,{recursive:true})
+const discover=authorized=>discoverProjects({home,root,codexHome:process.env.CODEX_HOME||join(home,'.codex'),authorized})
 
 let app
 function launch(){
@@ -50,10 +34,12 @@ function launch(){
   execFile('/usr/bin/open',[link],e=>{if(e)console.error('请在 Mac 上使用默认浏览器打开贾维斯')})
 }
 async function start(){
-  const tunnelService=new Tunnel({state,root})
-  const allowTailnet=tailnetEnabled(process.env)
+  const tunnelService=new Tunnel({state,root,probe:signal=>relayProbe(app.relay)(signal)})
+  // The signed Mac app offers a local, opt-in switch. Never start the VPN
+  // or Serve at launch. Development and headless modes retain the env flag.
+  const allowTailnet=tailnetEnabled(process.env,macWindow)
   let tailnet
-  app=createApp({state,root,projects:projects(),desktop,makeCodex:roots=>new Codex({roots}),adminOrigin,
+  app=createApp({state,root,discover,desktop,makeCodex:roots=>new Codex({roots}),adminOrigin,
     tunnel:tunnelService,relayOnly:!allowTailnet,
     network:allowTailnet?enable=>tailnet.network(enable):undefined})
   if(allowTailnet)tailnet=new Tailnet({server:app.remote,setOrigin:origin=>app.setOrigin(origin)})
@@ -68,7 +54,7 @@ async function start(){
   })})
   control.listen(socket)
   if(!headless){
-    if(macWindow&&process.argv.includes('--inline-desktop'))desktop.attach(process.stdin,process.stdout)
+    if(macWindow&&process.argv.includes('--remote-core'))desktop.attach(process.stdin,process.stdout,'贾维斯远控')
     else desktop.start()
   }
   if(!macWindow){

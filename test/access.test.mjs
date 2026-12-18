@@ -17,6 +17,38 @@ function proof(a,id,local=false){
   const signature=sign('sha256',Buffer.from('jarvis-v1:'+id+':'+nonce),{key:privateKey,dsaEncoding:'ieee-p1363'}).toString('base64')
   return {id,signature}
 }
+test('parallel logins have independent, one-use, expiring challenges alongside legacy clients',t=>{
+  const a=new Access(state(t))
+  const {id}=a.enroll({...invite,code:a.issue(true),transient:true},true)
+  const parallel=()=>{
+    const {nonce}=a.challenge({id,parallel:true},true)
+    const signature=sign('sha256',Buffer.from('jarvis-v1:'+id+':'+nonce),{key:privateKey,dsaEncoding:'ieee-p1363'}).toString('base64')
+    return {id,nonce,signature}
+  }
+  const assertLogin=p=>assert.equal(a.check(a.login(p,true).token,true).id,id)
+  const first=parallel(),second=parallel(),legacy=proof(a,id,true)
+  assertLogin(second)
+  assert.throws(()=>a.login(second,true),{status:401})
+  assertLogin(legacy)
+  assertLogin(first)
+  const intact=parallel(),bad=parallel()
+  assert.throws(()=>a.login({...bad,signature:intact.signature},true),{status:401})
+  assert.throws(()=>a.login(bad,true),{status:401})
+  assertLogin(intact)
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  const expired=parallel()
+  now+=50000
+  const recent=parallel()
+  now+=11000
+  assert.throws(()=>a.login(expired,true),{status:401})
+  assertLogin(recent)
+  const burst=Array.from({length:9},parallel)
+  assert.throws(()=>a.login(burst[0],true),{status:401})
+  assertLogin(burst[1])
+  a.revoke(id)
+  assert.throws(()=>a.login(burst[2],true),{status:401})
+})
 test('fixed four-digit PIN needs an open window, five attempts, only one device, cannot grant local admin',t=>{
   const a=new Access(state(t))
   const code='0407'

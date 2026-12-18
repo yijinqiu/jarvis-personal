@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MacActions } from '../server/mac-actions.mjs';
+import { MacActions, parseMacAction } from '../server/mac-actions.mjs';
+import { isMacCommand, macApplications } from '../public/mac-intent.js';
 
 const PHONE = 'phone-fixture', OTHER = 'other-fixture';
 function fixture(options = {}) {
@@ -11,6 +12,116 @@ function fixture(options = {}) {
     resolve: async () => [{address:'8.8.8.8',family:4}], ...options });
   return { actions, calls, advance(ms) { time += ms; } };
 }
+
+test('状态查询仅在确认后读取音量与白名单应用，回复只使用已验证的状态',async()=>{
+  const snapshot=macApplications.map(a=>a.name==='微信'?'F':a.name==='音乐'?'H':'-').join('');
+  const calls=[];
+  let stdout;
+  const f=fixture({executor:async(file,args,options)=>{calls.push({file,args,options});return {stdout};}});
+  for(const [text,kind,result,message] of [
+    ['Mac mini 现在音量是多少？','soundStatus','M18',/18%，已静音/],
+    ['请问 Mac mini 现在静音了吗？','soundStatus','U100',/100%，未静音/],
+    ['帮我检查一下当前音量','soundStatus','U0',/ 0%，未静音/],
+    ['Mac mini 正在运行哪些应用','appsStatus',snapshot,/微信（前台）.*音乐（已隐藏）/],
+    ['Mac mini 现在运行了哪些应用','appsStatus',snapshot,/常用应用/],
+    ['查看正在运行的应用','appsStatus','-'.repeat(snapshot.length),/未发现/],
+    ['Mac mini 前台是什么应用','frontStatus',snapshot,/前台应用是微信/],
+    ['查询当前前台应用','frontStatus','-'.repeat(snapshot.length),/未发现/],
+    ['微信在运行吗','appStatus','R',/微信正在后台运行/],
+    ['音乐打开了吗？','appStatus','-',/音乐未运行/],
+  ]){
+    stdout=result+'\n';
+    assert.equal(isMacCommand(text),true,text);
+    assert.equal(parseMacAction(text).kind,kind,text);
+    const before=calls.length,p=f.actions.propose(text,PHONE);
+    assert.equal(calls.length,before);
+    await assert.rejects(f.actions.execute(p.id,OTHER),{status:403});
+    const outcome=await f.actions.execute(p.id,PHONE);
+    assert.match(outcome.message,message);
+    const {args}=calls.at(-1);
+    assert.equal(calls.length,before+1);
+    assert.doesNotMatch(args[3],/set volume|do shell script|System Events|window title|URL of|keystroke/);
+    assert.deepEqual(args.slice(5),parseMacAction(text).values);
+    await assert.rejects(f.actions.execute(p.id,PHONE),{status:409});
+  }
+});
+
+test('隐藏显示与浏览器标签控制均为固定动作，不接受脚本、任意应用或组合语句',async()=>{
+  const f=fixture();
+  for(const [text,kind,values] of [
+    ['隐藏微信','hide',['com.tencent.xinWeChat','hide']],
+    ['显示 Chrome 浏览器','show',['com.google.Chrome','show']],
+    ['请把音乐隐藏起来','hide',['com.apple.Music','hide']],
+    ['让 Mac mini 取消隐藏微信','show',['com.tencent.xinWeChat','show']],
+    ['Safari 上一个标签页','tab-safari',['-1']],
+    ['Mac mini 上的 Safari 切换到下一个标签页','tab-safari',['1']],
+    ['在 Chrome 中切换到下一个标签页','tab-chrome',['1']],
+    ['谷歌浏览器上一个选项卡','tab-chrome',['-1']],
+    ['刷新 Chrome 当前页面','reload',[]],
+    ['Chrome 刷新当前标签页','reload',[]],
+  ]){
+    assert.equal(isMacCommand(text),true,text);
+    assert.equal(parseMacAction(text).kind,kind,text);
+    const proposed=f.actions.propose(text,PHONE);
+    const result=await f.actions.execute(proposed.id,PHONE);
+    const {file,args,options}=f.calls.at(-1);
+    assert.equal(file,'/usr/bin/osascript');
+    assert.equal(options.shell,false);
+    assert.equal(args[4],'--');
+    assert.deepEqual(args.slice(5),values);
+    assert.doesNotMatch(args[3],/do JavaScript|URL of|System Events|do shell script|key code|keystroke|\/Applications/);
+    if(kind==='reload')assert.match(result.message,/已请求.*刷新/);
+  }
+  for(const text of ['请勿隐藏微信','MacBook 静音了吗','显示终端','查看密码管理器运行状态',
+    '别刷新 Chrome 页面','如何刷新 Chrome','刷新 Chrome 吗？','隐藏微信并显示音乐',
+    'Chrome 下一个标签页; rm','Safari 下一个标签页并提交','刷新 Chrome https://example.com',
+    'iPad 前台是什么应用','隐藏微信\n打开终端','让安卓手机隐藏微信','打开应用']){
+    assert.equal(parseMacAction(text),null,text);
+    assert.equal(isMacCommand(text),false,text);
+  }
+  assert.equal(parseMacAction('新建备忘录：Mac mini 静音了吗').kind,'note');
+  assert.equal(parseMacAction('Safari 搜索 Chrome 下一个标签页').kind,'website');
+});
+
+test('状态异常、撤权、缺少窗口时不泄漏输出或声称成功',async()=>{
+  for(const [text,stdout] of [['当前音量','M101'],['微信在运行吗','unknown'],['查看前台应用','F'],['当前音量','M75\nsecret']]){
+    const f=fixture({executor:async()=>({stdout})});
+    await assert.rejects(f.actions.execute(f.actions.propose(text,PHONE).id,PHONE),e=>e.status===502&&!e.message.includes(stdout));
+  }
+  let enabled=true;
+  const f=fixture({executor:async()=>{enabled=false;return {stdout:'F'};}});
+  const denied=Object.assign(Error('权限已撤销'),{status:403});
+  await assert.rejects(f.actions.execute(f.actions.propose('微信在运行吗',PHONE).id,PHONE,()=>{if(!enabled)throw denied;}),e=>e===denied);
+  for(const [text,error] of [['Safari 上一个标签页','JARVIS_ONE_TAB'],['刷新 Chrome','JARVIS_NO_WINDOW'],['隐藏微信','JARVIS_APP_MISSING']]){
+    const failed=fixture({executor:async()=>{throw Error(error+' secret');}});
+    await assert.rejects(failed.actions.execute(failed.actions.propose(text,PHONE).id,PHONE),e=>e.status===409&&!e.message.includes('secret'));
+  }
+});
+
+test('首页自动匹配 Mac 操作，保留备忘录和搜索词中提到的其他设备', () => {
+  const f = fixture();
+  for (const text of ['打开备忘录','暂停音乐','贾维斯，请帮我打开访达。','静音','音量调低一点',
+    '音量调到百分之五十','播放 QuickTime','Safari 打开 https://example.com/',
+    '用 Safari 搜索 如何用安卓关闭主卧床头灯？','新建备忘录：打开米家\n关闭主卧床头灯']) {
+    assert.equal(isMacCommand(text), true, text);
+    assert.ok(f.actions.propose(text, PHONE), text);
+  }
+  for (const text of ['关闭主卧床头灯','打开米家','让安卓手机打开微信','在 iPad 上打开微信',
+    '怎么打开备忘录？','请不要暂停音乐','播放音乐并关闭主卧床头灯','暂停音\u200b乐',null,{}]) {
+    assert.equal(isMacCommand(text), false, String(text));
+    assert.equal(f.actions.propose(text, PHONE), null, String(text));
+  }
+  assert.deepEqual(f.calls, []);
+});
+
+test('自动匹配只选择执行端，主机仍校验网址和操作参数', () => {
+  const f = fixture();
+  for (const text of ['用 Safari 打开 https://127.0.0.1','音量设为百分之一百三十','新建备忘录：'+'字'.repeat(1001)]) {
+    assert.equal(isMacCommand(text), true);
+    assert.throws(() => f.actions.propose(text, PHONE), {status:400});
+  }
+  assert.deepEqual(f.calls, []);
+});
 
 test('明确中文请求只产生可审阅确认项，提议过程不操作电脑', () => {
   const f = fixture();

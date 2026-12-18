@@ -150,19 +150,40 @@ export function bindVoice({ button, field, feedback, summarize = async text => t
       const raw = session.text.trim();
       if (!raw) { cancel('没有识别到说话内容，请再试一次'); return; }
       session.raw = raw; lastDraft = session;
-      setState('summarizing', '正在整理语音', '整理后只回填草稿，可恢复原文。');
+      setState('summarizing', '正在纠错和精简', '整理后只回填草稿，可恢复原文。');
+      actions.replaceChildren();
+      action('先用原文', () => {
+        if (!alive(session)) return;
+        session.acceptedRaw = true;
+        restoreOriginal();
+        actions.replaceChildren();
+        action('收起', () => { feedback.hidden = true; });
+      });
       let cleaned;
       try { cleaned = await summarize(raw); if (typeof cleaned !== 'string' || !cleaned.trim()) throw Error('整理结果为空'); }
-      catch { cleaned = raw; if (alive(session)) emit('整理暂不可用，已保留识别原文'); }
-      if (!alive(session)) return;
+      catch { cleaned = raw; if (alive(session) && !session.acceptedRaw) emit('整理暂不可用，已保留识别原文'); }
+      if (!alive(session) || session.acceptedRaw) return;
       session.cleaned = cleaned.trim().slice(0, 32000);
       const applied = writeDraft(session.cleaned, session);
-      setState('review', applied ? '已整理到输入框' : '语音整理完成', applied ? '检查后再发送；可随时恢复识别原文。' : '输入框已有新改动，未覆盖。选择要插入的版本。');
+      setState('review', applied ? '已整理到输入框' : '语音整理完成', applied ? '请核对名称、数字和动作再发送，可恢复原文。' : '输入框已有新改动，未覆盖。选择要插入的版本。');
       transcript.textContent = session.cleaned;
       actions.replaceChildren();
       if (!applied) action('插入整理稿', () => { writeDraft(session.cleaned, session, true); setState('review', '已插入整理稿', '检查后再发送。'); });
-      action('使用原文', restoreOriginal);
-      action('查看原文', () => { transcript.textContent = session.raw; });
+      const swap = action('使用原文', () => {
+        if (swap.textContent === '使用原文') {
+          restoreOriginal();
+          if (session.cleaned !== session.raw) swap.textContent = '使用整理稿';
+        } else {
+          writeDraft(session.cleaned, session, true);
+          swap.textContent = '使用原文';
+          setState('review', '已使用整理稿', '请核对后发送。');
+        }
+      });
+      const compare = action('查看原文', () => {
+        const raw = compare.textContent === '查看原文';
+        transcript.textContent = raw ? session.raw : session.cleaned;
+        compare.textContent = raw ? '查看整理稿' : '查看原文';
+      });
       action('收起', () => { feedback.hidden = true; });
     } catch (error) {
       if (alive(session) && session.text.trim()) {
@@ -266,7 +287,7 @@ export function bindVoice({ button, field, feedback, summarize = async text => t
         session.kind = 'pcm'; await startPcm(session);
       } else if (Speech) { session.kind = 'browser'; startBrowser(session, Speech); }
       else throw Error('当前环境不支持按住识别，请使用系统键盘听写');
-      if (alive(session) && held) session.deadline = setTimeout(() => { emit('已达到 45 秒，正在整理语音'); void finish(session); }, MAX_SECONDS * 1000);
+      if (alive(session) && held) session.deadline = setTimeout(() => { emit('已达到 45 秒，正在纠错和精简'); void finish(session); }, MAX_SECONDS * 1000);
     } catch (error) { failure(session, error); }
   }
   function on(target, name, handler, options) { target.addEventListener(name, handler, options); cleanupListeners.push(() => target.removeEventListener(name, handler, options)); }

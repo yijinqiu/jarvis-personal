@@ -53,16 +53,27 @@ function fixture({installed=true,status=running,config={},busy=false,stuck=false
 }
 function ready(child){child.stdout.emit('data',origin+'/\n')}
 
-test('仅显式设为 1 才提供选项，构造和空闲关闭不访问 CLI 或监听端口',async()=>{
+test('Mac 主窗口默认提供专网开关，开发服务需显式启用，空闲时不访问 CLI 或监听端口',async()=>{
   for(const value of [undefined,null,'','true','yes',1,'01',' 1','0'])
     assert.equal(tailnetEnabled({JARVIS_TAILSCALE:value}),false)
   assert.equal(tailnetEnabled({JARVIS_TAILSCALE:'1'}),true)
+  assert.equal(tailnetEnabled({},true),true)
+  assert.equal(tailnetEnabled({JARVIS_TAILSCALE:'0'},true),false)
+  assert.equal(tailnetEnabled({JARVIS_TAILSCALE:'1'},true),true)
   const f=fixture()
   for(const value of ['true',1,{},undefined])await assert.rejects(f.service.network(value),{status:400})
   assert.deepEqual(await f.service.network(false),{origin:''})
   await f.service.close()
   await assert.rejects(f.service.network(true),{status:409})
   assert.equal(f.probes(),0);assert.equal(f.binds.length,0);assert.equal(f.calls.length,0)
+})
+
+test('专网客户端停止时只提示连接，不代为启动 VPN 或 Serve',async()=>{
+  const f=fixture({status:{BackendState:'Stopped'}})
+  await assert.rejects(f.service.network(true),/连接 Tailscale/)
+  assert.deepEqual(f.calls.map(c=>c.args),[['status','--json']])
+  assert.equal(f.children.length,0)
+  assert.equal(f.binds.length,0)
 })
 
 test('前台 Serve 只绑定私网入口，等待完整地址后发布，关闭只终止所属进程',async()=>{

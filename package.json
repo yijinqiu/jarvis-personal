@@ -3,7 +3,7 @@
  "private": true,
  "license": "MIT",
  "repository": "github:yijinqiu/jarvis-personal",
- "version": "0.6.1",
+ "version": "0.9.14",
  "type": "module",
  "engines": {
   "node": ">=24"

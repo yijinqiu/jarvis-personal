@@ -1,0 +1,5 @@
+[
+  {"name":"示例站点", "paths":["/srv/example/web"], "units":["example-web.service"]},
+  {"name":"静态作品集", "paths":["/srv/example/portfolio"]},
+  {"name":"Nginx", "units":["nginx.service"], "shared":true}
+]

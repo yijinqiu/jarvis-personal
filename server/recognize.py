@@ -20,6 +20,8 @@ if digest.hexdigest() != '9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf
     raise RuntimeError('Whisper checkpoint mismatch')
 torch.set_num_threads(min(5, os.cpu_count() or 2))
 model = whisper.load_model(str(model_path), device='cpu')
+# Vocabulary only. Never include personal project names or past utterances.
+vocabulary = '贾维斯、Codex、工作区、工作台、3D 打印、米家、Mac mini、iPad。'
 while True:
     header = sys.stdin.buffer.read(4)
     if len(header) != 4:
@@ -39,9 +41,11 @@ while True:
             with torch.inference_mode():
                 out = model.transcribe(signal, language='zh', fp16=False,
                     temperature=0, condition_on_previous_text=False,
-                    initial_prompt='请用简体中文转写，保留数字、项目名和英文。', verbose=None)
+                    initial_prompt=vocabulary, verbose=None)
             result = ''.join(s['text'] for s in out['segments']
                              if s['no_speech_prob'] < .7 and s['avg_logprob'] > -1.25).strip()
+            if result.replace(' ', '').strip('。') == vocabulary.replace(' ', '').strip('。'):
+                result = ''
         print(json.dumps({'text': result}), flush=True)
     except Exception:
         print('{"error":true}', flush=True)

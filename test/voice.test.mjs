@@ -165,3 +165,15 @@ test('多个按钮共享单个ASR请求，切换按钮取消旧草稿且45秒截
   assert.equal(a.field.value, ''); assert.equal(secondCalls, 1); assert.equal(length, 45 * 16000);
   assert.equal(b.field.value, '整理：新的声音');
 });
+
+test('先用原文后，迟到的精简结果不能覆盖原文或后续修改', async t => {
+  const summary = defer(), f = fixture(t, { summarize: () => summary.promise });
+  f.press(); await tick(); f.speech[0].result('保留这段原文'); f.release(); await tick();
+  const skip = f.feedback.children.flatMap(n => n.children).find(n => n.textContent === '先用原文');
+  emit(skip, 'click');
+  assert.equal(f.field.value, '保留这段原文');
+  assert.equal(f.voice.state, 'review');
+  f.field.value += '补充';
+  summary.resolve('精简版'); await tick();
+  assert.equal(f.field.value, '保留这段原文补充');
+});

@@ -104,7 +104,7 @@ final class SpeechBridge {
         speechRequest.contextualStrings = [
             "贾维斯", "Jarvis", "米家", "小米", "Mac mini", "MacBook Pro",
             "iPhone", "iPad", "Codex", "远程桌面", "工作台", "快捷指令",
-            "智能家居", "设备授权", "项目目录", "任务队列"
+            "智能家居", "设备授权", "项目目录", "任务队列", "工作区", "3D 打印", "客厅落地灯"
         ]
         // Use on-device recognition whenever supported; otherwise the already
         // authorized system speech service may process audio on Apple's servers.

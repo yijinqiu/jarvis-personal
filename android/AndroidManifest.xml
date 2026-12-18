@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.jarvis.phone">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
+    <queries>
+        <package android:name="com.taobao.taobao" />
+        <package android:name="com.xingin.xhs" />
+        <package android:name="com.xiaomi.smarthome" />
+        <package android:name="com.qinlin.edoor" />
+        <package android:name="me.ele" />
+    </queries>
+    <application android:label="贾维斯" android:allowBackup="false" android:testOnly="true">
+        <activity android:name=".Home" android:exported="true" android:excludeFromRecents="true"
+            android:launchMode="singleTask" android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.HOME" />
+            </intent-filter>
+        </activity>
+    </application>
+    <instrumentation android:name=".Type" android:targetPackage="local.jarvis.phone" />
+</manifest>

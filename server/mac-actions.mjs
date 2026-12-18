@@ -3,47 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
+import { macApplications, parseMacIntent } from '../public/mac-intent.js';
 
 const run = promisify(execFile);
 const DEVICE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const PROPOSAL_ID = /^[A-Za-z0-9_-]{43}$/;
-
-// Application identities are fixed. Website URLs use the separate validated
-// Safari action; client text is never used as a bundle ID, executable or script.
-const applications = [
-  ['Codex / ChatGPT', 'com.openai.codex', ['codex', 'chatgpt']],
-  ['微信', 'com.tencent.xinWeChat', ['微信', 'wechat']],
-  ['Safari 浏览器', 'com.apple.Safari', ['浏览器', 'safari', 'safari浏览器', '苹果浏览器']],
-  ['Chrome 浏览器', 'com.google.Chrome', ['chrome', 'googlechrome', 'chrome浏览器', '谷歌浏览器']],
-  ['Edge 浏览器', 'com.microsoft.edgemac', ['edge', 'microsoftedge', 'edge浏览器', '微软浏览器']],
-  ['Firefox 浏览器', 'org.mozilla.firefox', ['firefox', 'firefox浏览器', '火狐', '火狐浏览器']],
-  ['音乐', 'com.apple.Music', ['音乐', 'applemusic', '苹果音乐', '音乐播放器']],
-  ['播客', 'com.apple.podcasts', ['播客', 'podcasts', '苹果播客']],
-  ['QuickTime Player', 'com.apple.QuickTimePlayerX', ['quicktime', 'quicktimeplayer', 'quicktime播放器']],
-  ['备忘录', 'com.apple.Notes', ['备忘录', '苹果备忘录', 'notes']],
-  ['访达', 'com.apple.finder', ['访达', 'finder', '文件管理器']],
-  ['计算器', 'com.apple.calculator', ['计算器', 'calculator']],
-  ['日历', 'com.apple.iCal', ['日历', 'calendar']],
-  ['提醒事项', 'com.apple.reminders', ['提醒事项', 'reminders']],
-  ['系统设置', 'com.apple.systempreferences', ['系统设置', '系统偏好设置']],
-].map(([name, bundle, aliases]) => Object.freeze({ name, bundle, aliases: Object.freeze(aliases) }));
-const aliases = new Map(applications.flatMap(app => app.aliases.map(alias => [alias, app])));
-const place = '(?:(?:我(?:的)?|家里(?:的)?|这台)?(?:macmini|mac|苹果电脑|电脑))';
-const location = new RegExp(`^(?:在${place}(?:上|里)?|${place}(?:(?:上|里)的?|的))`);
-
-function parseApp(text) {
-  if (typeof text !== 'string' || !text.trim() || text.length > 256 || /[\p{Cc}\p{Cf}]/u.test(text)) return null;
-  let line = text.normalize('NFKC').trim().toLowerCase().replace(/ +/g, '').replace(/[。!]+$/, '');
-  line = line.replace(/^(?:贾维斯|jarvis)[,，:]?/, '')
-    .replace(/^(?:请帮我|请帮忙|请|帮我|帮忙|麻烦你帮我|麻烦帮我|麻烦你|麻烦|劳驾)/, '')
-    .replace(location, '');
-  const forward = line.match(/^(?:打开|启动)(?:一下)?(.+?)(?:一下|吧|谢谢|就好|就行)?$/);
-  const reverse = line.match(/^(?:把|将)?(.+?)(?:打开|启动)(?:一下|吧|谢谢|就好|就行)?$/);
-  let target = forward?.[1] || reverse?.[1];
-  if (!target) return null;
-  target = target.replace(location, '').replace(/(?:应用程序|应用|app|程序)$/, '');
-  return aliases.get(target) || null;
-}
 
 // Only these literal scripts run. Payloads travel as argv after --; never add
 // user text to script source. No System Events, UI scripting or shell commands.
@@ -61,7 +25,71 @@ if duration of document 1 is less than or equal to 0 then error "JARVIS_NO_MEDIA
 set rate of document 1 to ${rate}
 if rate of document 1 is not ${rate} then error "JARVIS_NOT_APPLIED" number 1002
 end tell`);
+
+// Ask AppKit only about the fixed bundle IDs. Never enumerate the user's
+// other apps, window titles, URLs, clipboard or files.
+const appKit = body => `use framework "AppKit"
+use scripting additions
+on run argv
+${body}
+end run`;
+const appSnapshot = appKit(`set flags to ""
+repeat with bundleName in argv
+set matchesForApp to current application's NSRunningApplication's runningApplicationsWithBundleIdentifier:(bundleName as text)
+set appFlag to "-"
+repeat with appIndex from 1 to (matchesForApp's |count|() as integer)
+set appInstance to matchesForApp's objectAtIndex:(appIndex - 1)
+if (appInstance's isActive() as boolean) then
+set appFlag to "F"
+exit repeat
+else if not (appInstance's isHidden() as boolean) then
+set appFlag to "R"
+else if appFlag is "-" then
+set appFlag to "H"
+end if
+end repeat
+set flags to flags & appFlag
+end repeat
+return flags`);
+const visibility = appKit(`set matchesForApp to current application's NSRunningApplication's runningApplicationsWithBundleIdentifier:(item 1 of argv)
+if (matchesForApp's |count|() as integer) is not 1 then error "JARVIS_APP_MISSING" number 1003
+set targetApp to matchesForApp's firstObject()
+set desired to ((item 2 of argv) is "hide")
+if (targetApp's isHidden() as boolean) is desired then return "already"
+if desired then
+set accepted to targetApp's |hide|()
+else
+set accepted to targetApp's unhide()
+end if
+if not (accepted as boolean) then error "JARVIS_NOT_APPLIED" number 1002
+return "ok"`);
+const browserScript = (bundle,body) => script(`if not (application id "${bundle}" is running) then error "JARVIS_NO_WINDOW" number 1004
+tell application id "${bundle}"
+if (count of windows) is 0 then error "JARVIS_NO_WINDOW" number 1004
+set targetWindow to front window
+${body}
+end tell`);
+const changeTab = safari => {
+  const index = safari ? 'index of current tab of targetWindow' : 'active tab index of targetWindow';
+  return browserScript(safari?'com.apple.Safari':'com.google.Chrome', `set totalTabs to count of tabs of targetWindow
+if totalTabs < 2 then error "JARVIS_ONE_TAB" number 1005
+set tabNumber to ${index}
+set stepSize to (item 1 of argv) as integer
+set destinationIndex to ((tabNumber - 1 + stepSize + totalTabs) mod totalTabs) + 1
+${safari?'set current tab of targetWindow to tab destinationIndex of targetWindow':'set active tab index of targetWindow to destinationIndex'}
+if (${index}) is not destinationIndex then error "JARVIS_NOT_APPLIED" number 1002`);
+};
 const scripts = Object.freeze({
+  soundStatus: `on run argv
+set levels to get volume settings
+set marker to "U"
+if output muted of levels then set marker to "M"
+return marker & ((output volume of levels) as text)
+end run`,
+  frontStatus:appSnapshot, appsStatus:appSnapshot, appStatus:appSnapshot,
+  hide:visibility, show:visibility,
+  'tab-safari':changeTab(true), 'tab-chrome':changeTab(false),
+  reload:browserScript('com.google.Chrome','reload active tab of targetWindow'),
   'music-play': musicScript('play'), 'music-pause': musicScript('pause'),
   'music-next': musicScript('next track'), 'music-previous': musicScript('previous track'),
   'quicktime-play': quickTimeScript(1), 'quicktime-pause': quickTimeScript(0),
@@ -112,59 +140,80 @@ function publicAddress(address) {
   const family = isIP(address);
   return family === 4 ? !blocked.check(address,'ipv4') : family === 6 && /^[23][0-9a-f]{3}:/i.test(address) && !blocked.check(address,'ipv6');
 }
-function parse(text) {
-  const app = parseApp(text);
-  if (app) return action('open', `在 Mac 上打开${app.name}`, [], {app});
-  if (typeof text !== 'string' || text.length > 4000 || /[\p{Cf}\x00-\x08\x0b-\x1f\x7f]/u.test(text)) return null;
-  let raw = text.trim().replace(/^(?:贾维斯|jarvis)[,，:：]?\s*/i,'')
-    .replace(/^(?:请帮我|请帮忙|请|帮我|帮忙|麻烦你帮我|麻烦帮我|麻烦你|麻烦|劳驾)\s*/,'')
-    .replace(/^(?:在\s*)?(?:我(?:的)?|家里(?:的)?)?\s*(?:Mac\s*(?:mini)?|苹果电脑|电脑)\s*(?:上|里)(?:的)?\s*/i,'');
-  const note = raw.match(/^(?:(?:新建|添加|记)(?:一条|一个)?备忘录|(?:在)?备忘录(?:里|中)?(?:新建|添加|记下|记录)(?:一条)?)(?:\s*[：:]\s*|\s*内容(?:是|为)\s*)([\s\S]+)$/);
-  if (note) {
-    const content = note[1].trim();
+export function parseMacAction(text) {
+  const intent = parseMacIntent(text);
+  if (!intent) return null;
+  const { kind, app, content, payload, verb, amount, up } = intent;
+  if (kind === 'open') return action('open', `在 Mac 上打开${app.name}`, [], {app});
+  if (kind === 'soundStatus') return action(kind, '查询 Mac 当前音量和静音状态');
+  if (kind === 'frontStatus' || kind === 'appsStatus')
+    return action(kind,kind==='frontStatus'?'查询 Mac 当前的前台应用（仅支持常用应用）':'查询 Mac 正在运行的常用应用',macApplications.map(a=>a.bundle));
+  if (kind === 'appStatus') return action(kind,`查询 Mac 上${app.name}的运行状态`,[app.bundle],{app});
+  if (kind === 'hide' || kind === 'show')
+    return action(kind,`在 Mac 上${kind==='hide'?'隐藏':'显示'}${app.name}`,[app.bundle,kind],{app});
+  if (kind === 'tab')
+    return action(app.bundle==='com.apple.Safari'?'tab-safari':'tab-chrome',
+      `让 Mac 的 ${app.name}切换到${verb==='next'?'下':'上'}一个标签页`,[verb==='next'?'1':'-1']);
+  if (kind === 'reload') return action(kind,'刷新 Mac 上 Chrome 最前方窗口的当前标签页');
+  if (kind === 'note') {
     if (!content || content.length > 1000) throw problem('备忘录内容须为 1 至 1000 字，以便完整核对确认');
     const title = content.split('\n')[0].slice(0,80);
     return action('note', `在 Mac 备忘录默认账户新建（可能同步）：${content}`, [title, '<div>'+html(content).replace(/\n/g,'<br>')+'</div>']);
   }
-  if (/[\r\n\t]/.test(raw)) return null;
-  const browsing = raw.match(/^(?:用|使用|在)?\s*(?:Safari(?:\s*浏览器)?|苹果浏览器)(?:里|中)?\s*(打开|访问|搜索|搜一下|搜)\s*[：:]?\s*(.+)$/i);
-  if (browsing) {
-    const payload = browsing[2].trim();
-    if (['打开','访问'].includes(browsing[1])) {
-      const url = website(payload);
-      return action('website', `在 Mac Safari 打开：${url}`, [url]);
-    }
+  if (kind === 'website') {
+    const url = website(payload);
+    return action('website', `在 Mac Safari 打开：${url}`, [url]);
+  }
+  if (kind === 'search') {
     if (!payload || payload.length > 300) throw problem('搜索词须为 1 至 300 字');
     const url = 'https://www.bing.com/search?q='+encodeURIComponent(payload);
     return action('website', `在 Mac Safari 搜索（Bing）：${payload}`, [url]);
   }
-  const line = raw.normalize('NFKC').toLowerCase().replace(/ +/g,'').replace(/[。!]+$/,'').replace(/(?:一下|吧|谢谢|就好|就行)$/,'');
-  const media = '(?:音乐|applemusic|苹果音乐|音乐播放器)';
-  const quick = '(?:quicktime(?:player|播放器)?)';
-  const verbs = [['play','(?:播放|继续播放|恢复播放)'],['pause','(?:暂停|暂停播放)'],['next','(?:下一首|切到下一首|切换到下一首)'],['previous','(?:上一首|切到上一首|切换到上一首)']];
-  for (const [verb, pattern] of verbs) {
+  if (kind === 'music' || kind === 'quicktime') {
     const label = {play:'播放',pause:'暂停',next:'切换到下一首',previous:'切换到上一首'}[verb];
-    if (new RegExp(`^(?:(?:把|将)?${media}${pattern}|${pattern}${media})$`).test(line) || (['next','previous'].includes(verb) && new RegExp(`^${pattern}$`).test(line)))
-      return action('music-'+verb,`让 Mac 音乐${label}`);
-    if (['play','pause'].includes(verb) && new RegExp(`^(?:(?:把|将)?${quick}${pattern}|${pattern}${quick})$`).test(line))
-      return action('quicktime-'+verb,`让 Mac QuickTime ${label}最前面的已打开视频`);
+    return kind === 'music' ? action('music-'+verb,`让 Mac 音乐${label}`) :
+      action('quicktime-'+verb,`让 Mac QuickTime ${label}最前面的已打开视频`);
   }
-  if (/^(?:(?:把|将)?(?:系统)?(?:声音|音量)(?:设为|设置为|调成|调到)?|开启)?静音$/.test(line)) return action('mute','将 Mac 静音',['true']);
-  if (/^(?:取消|关闭|解除)静音$/.test(line)) return action('mute','取消 Mac 静音',['false']);
-  const number = '([0-9零一二三四五六七八九十百两]+)';
-  const volume = line.match(new RegExp(`^(?:把|将)?(?:系统)?(?:声音|音量)(?:设置为|设为|调到|调成|调至)(?:百分之)?${number}%?$`));
-  if (volume) {
-    const n = percent(volume[1]);
+  if (kind === 'mute') return action('mute', intent.muted ? '将 Mac 静音' : '取消 Mac 静音', [String(intent.muted)]);
+  if (kind === 'volume') {
+    const n = percent(amount);
     if (!Number.isInteger(n) || n < 0 || n > 100) throw problem('音量须为 0 至 100%');
     return action('volume',`将 Mac 输出音量设为 ${n}%`,[String(n),'absolute']);
   }
-  const relative = line.match(new RegExp(`^(?:把|将)?(?:系统)?(?:声音|音量)(调高|调低|增大|减小|提高|降低)(?:一点|一些|(?:百分之)?${number}%?)?$`));
-  if (relative) {
-    const n = relative[2] ? percent(relative[2]) : 10;
+  if (kind === 'relative') {
+    const n = amount ? percent(amount) : 10;
     if (!Number.isInteger(n) || n < 1 || n > 20) throw problem('每次相对调节须为 1 至 20 个百分点；也可直接指定目标音量');
-    const up = ['调高','增大','提高'].includes(relative[1]);
     return action('volume',`将 Mac 输出音量${up?'提高':'降低'} ${n} 个百分点`,[String(up?n:-n),'relative']);
   }
+  return null;
+}
+
+function verifiedMessage(p, output) {
+  if (p.kind==='soundStatus') {
+    const match=output.match(/^([UM])(100|[1-9]?[0-9])$/);
+    if (!match) throw Error('JARVIS_NOT_APPLIED');
+    return `Mac 当前输出音量 ${match[2]}%，${match[1]==='M'?'已':'未'}静音。`;
+  }
+  if (['frontStatus','appsStatus','appStatus'].includes(p.kind)) {
+    if (!/^[-FRH]+$/.test(output)||output.length!==p.values.length) throw Error('JARVIS_NOT_APPLIED');
+    if (p.kind==='appStatus') {
+      const status={'-':'未运行',F:'正在前台运行',R:'正在后台运行',H:'已隐藏，仍在运行'};
+      return `Mac 上的${p.app.name}${status[output]}。`;
+    }
+    if (p.kind==='frontStatus') {
+      const app=macApplications[output.indexOf('F')];
+      return app?`Mac 当前前台应用是${app.name}。`:'当前未发现位于前台的常用应用。';
+    }
+    const names=macApplications.flatMap((app,i)=>output[i]==='-'?[]:
+      [app.name+(output[i]==='F'?'（前台）':output[i]==='H'?'（已隐藏）':'')]);
+    return names.length?'Mac 正在运行的常用应用有 '+names.join('、')+'。':'未发现正在运行的常用应用。';
+  }
+  if (p.kind==='hide'||p.kind==='show') {
+    if (output==='already') return `${p.app.name}${p.kind==='hide'?'已隐藏':'当前未隐藏'}。`;
+    if (output==='ok') return `已向 Mac 发送${p.kind==='hide'?'隐藏':'显示'}${p.app.name}的请求。`;
+  }
+  if (output!=='ok') throw Error('JARVIS_NOT_APPLIED');
+  if (p.kind==='reload') return '已请求 Chrome 刷新当前标签页，加载结果请在 Mac 上查看。';
   return null;
 }
 
@@ -208,7 +257,7 @@ export class MacActions {
   }
   propose(text, deviceId) {
     device(deviceId);
-    const proposal = parse(text);
+    const proposal = parseMacAction(text);
     if (!proposal) return null;
     if (this.#platform !== 'darwin') throw problem('这些软件操作仅支持 Mac 主机', 503);
     const now = this.#time();
@@ -246,12 +295,13 @@ export class MacActions {
     }
     authorize();
     const options = {shell:false,cwd:'/',timeout:8000,maxBuffer:4096,encoding:'utf8',windowsHide:true};
+    let verified;
     try {
       if (p.kind === 'open') await this.#executor('/usr/bin/open',['-b',p.app.bundle],options);
       else if (p.kind === 'website') await this.#executor('/usr/bin/open',['-b','com.apple.Safari',p.values[0]],options);
       else {
         const result = await this.#executor('/usr/bin/osascript',['-l','AppleScript','-e',scripts[p.kind],'--',...p.values],options);
-        if (result?.stdout?.trim() !== 'ok') throw Error('JARVIS_NOT_APPLIED');
+        verified = verifiedMessage(p,result?.stdout?.trim()||'');
       }
     } catch (error) {
       // Only match known status markers; never expose raw stderr or user data.
@@ -260,10 +310,15 @@ export class MacActions {
         throw problem('Mac 尚未允许自动化操作。请在 Mac 本机确认系统授权提示；若曾拒绝，请在「系统设置 → 隐私与安全性 → 自动化」中允许实际显示的贾维斯发起程序控制目标应用，再重新提出请求。',403);
       if (diagnostic.includes('JARVIS_NO_MEDIA'))
         throw problem('未找到可播放的内容。请先在 Mac 音乐中选中曲目，或在 QuickTime 打开视频，再重新确认。',409);
+      if (diagnostic.includes('JARVIS_NO_WINDOW')) throw problem('未找到可操作的浏览器窗口，请先在 Mac 打开浏览器。',409);
+      if (diagnostic.includes('JARVIS_ONE_TAB')) throw problem('当前窗口没有其他标签页可供切换。',409);
+      if (diagnostic.includes('JARVIS_APP_MISSING')) throw problem('未找到唯一运行中的目标应用，请先核对 Mac 上的应用。',409);
       if (p.kind === 'open')
         throw problem(`未能确认${p.app.name}已打开。请先检查 Mac 是否已安装该应用及当前画面，再重新发起确认。`,502);
       throw problem('未能确认操作完成。请检查 Mac 上的目标应用、默认备忘录账户或音频输出设备；操作可能已部分完成，请先核对后再提出请求。',502);
     }
+    authorize();
+    if (verified) return {message:verified};
     return {message:p.kind === 'open' ? `已向 Mac 发送“打开${p.app.name}”请求。` :
       p.kind === 'website' ? '已向 Mac Safari 发送打开请求；页面是否成功加载请在 Mac 查看。' :
       p.kind === 'note' ? '已在 Mac 备忘录默认账户创建备忘录。' :

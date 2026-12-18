@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh Jarvis website disk usage
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+AccuracySec=10s
+[Install]
+WantedBy=timers.target

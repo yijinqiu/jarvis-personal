@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||'playwright-core')
 const root=process.cwd()
-const raw=process.env.SYNTHETIC_STREAM?fs.readFileSync(process.env.SYNTHETIC_STREAM):execFileSync(root+'/build/JarvisHost.app/Contents/MacOS/JarvisHost',['--self-test-encoder'])
+const raw=process.env.SYNTHETIC_STREAM?fs.readFileSync(process.env.SYNTHETIC_STREAM):execFileSync(root+'/build/Jarvis.noindex/JarvisHost-test',['--self-test-encoder'])
 const packets=[]
 for(let offset=0;offset<raw.length;){const n=raw.readUInt32BE(offset);assert.ok(n>0&&offset+4+n<=raw.length);packets.push(raw.subarray(offset+4,offset+4+n));offset+=n+4}
 const metadata=JSON.parse(packets.find(p=>p[0]===0).subarray(1))

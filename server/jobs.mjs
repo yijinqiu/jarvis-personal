@@ -84,8 +84,14 @@ export class Jobs{
       progress:['正在连接 Mac mini 上的 Codex'],history,controller:new AbortController()}
     this.ids.set(key,now+24*3600_000)
     this.current.set(device,job)
-    void this.run(job,roots)
+    void this.run(job,roots).then(()=>{
+      // A cleared job or a withdrawn grant must not publish a late result.
+      if(this.current.get(device)===job&&job.status!=='cancelled')this.onFinish?.(job.status,job.updated,device)
+    })
     return publicJob(job)
+  }
+  get activeCount(){
+    return [...this.current.values()].filter(j=>!done(j)).length
   }
   status(id,requestId){
     this.prune()

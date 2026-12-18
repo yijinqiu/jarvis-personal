@@ -1,4 +1,5 @@
 import {freshMs,indexedThreads,latestTurns,observed,otherProjects,rootThread} from './activity.mjs';
+import {completeSummaries, ImageHints, TranscriptImages} from './codex-media.mjs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createReadStream, realpathSync, statSync } from 'node:fs';
@@ -18,23 +19,48 @@ const input = text => [{ type: 'text', text, text_elements: [] }];
 
 /** Only a deliberately small public subset is exposed. Never return reasoning,
  * raw response items, developer instructions, auth/config, or arbitrary tool arguments. */
-function publicItem(item, fallbackId) {
+function publicItem(item, fallbackId, media, turnId) {
   const kind = textOf(item?.type).replace(/_/g, '').toLowerCase();
-  let type, text;
+  const display = item?.moderation?.display;
+  if (display && display.mode !== 'show') return null;
+  const id = textOf(item?.id) || fallbackId;
+  let type, text, images, phase;
   if (kind === 'usermessage') {
-    type = 'user'; text = (item.content || []).filter(c => c.type === 'text' || c.type === 'input_text').map(c => textOf(c.text)).join('\n');
+    if (!Array.isArray(item.content)) return null;
+    type = 'user'; text = item.content.filter(c => c?.type === 'text' || c?.type === 'input_text').map(c => textOf(c.text)).join('\n');
+    images = media?.attachments(item, turnId, id, false);
+  } else if (media && kind === 'imagegeneration' && item.status === 'completed' && !item.failure) {
+    type = 'assistant'; text = '';
+    images = media.attachments(item, turnId, id, true);
   } else if (kind === 'agentmessage') {
     if (item.phase && !['commentary', 'final_answer', 'partial_answer', 'final'].includes(item.phase)) return null;
-    const display = item.moderation?.display;
-    if (display && display.mode !== 'show') return null;
-    type = 'assistant'; text = textOf(item.text) || (Array.isArray(item.content) ? item.content.map(c => textOf(c.text)).join('\n') : textOf(item.content));
-  } else if (kind === 'commandexecution') {
+    phase = item.phase;
+    type = 'assistant'; text = textOf(item.text) || (Array.isArray(item.content) ? item.content.filter(c => c && (!c.type || ['text','Text','output_text'].includes(c.type))).map(c => textOf(c.text)).join('\n') : textOf(item.content));
+  } else if (!media && kind === 'commandexecution') {
     type = 'command'; text = [textOf(item.command), textOf(item.aggregatedOutput ?? item.aggregated_output)].filter(Boolean).join('\n');
-  } else if (kind === 'filechange') {
+  } else if (!media && kind === 'filechange') {
     type = 'file'; text = (Array.isArray(item.changes) ? item.changes : []).map(c => [textOf(c.path), textOf(c.diff)].filter(Boolean).join('\n')).join('\n\n');
   } else if (kind === 'plan') { type = 'plan'; text = textOf(item.text); }
   else return null;
-  return text ? { id: textOf(item.id) || fallbackId, type, text: text.slice(0, 100_000) } : null;
+  if (!text && !images?.length) return null;
+  return { id, type, text: text.slice(0, 100_000).replace(/data:image\/[^;,\s]+;base64,[a-z0-9+/=_-]*/gi, '[内嵌图片]'),
+    ...(phase ? {phase} : {}), ...(images?.length ? {images} : {}) };
+}
+
+function transcript(turns, media, hints) {
+  const items = [];
+  hints?.begin(media.threadId);
+  for (const turn of [...turns].reverse()) {
+    for (const item of turn.items || []) {
+      const p = publicItem(item, `${turn.id}:${items.length}`, media, turn.id);
+      if (p) {
+        items.push(p);
+        hints?.remember(media, turn.id, item, p);
+      }
+    }
+    if (turn.error) items.push({ id: `${turn.id}:error`, type: 'error', text: textOf(turn.error.message) || '该轮任务失败' });
+  }
+  return items;
 }
 
 /** Deny unsolicited permission grants instead of auto-approving remote commands. */
@@ -69,7 +95,7 @@ class Rpc {
           const waiter = this.pending.get(message.id);
           if (!waiter) continue;
           this.pending.delete(message.id); clearTimeout(waiter.timer);
-          if (message.error) waiter.reject(new Error(`Codex 请求失败：${textOf(message.error.message).slice(0, 500) || '协议错误'}`));
+          if (message.error) waiter.reject(Object.assign(new Error(`Codex 请求失败：${textOf(message.error.message).slice(0, 500) || '协议错误'}`),{rpcCode:message.error.code}));
           else waiter.resolve(message.result);
         }
       }
@@ -109,6 +135,8 @@ class Rpc {
  * Browser reconnection does not close this instance or restart a task.
  */
 export class Codex {
+  #imageHints = new ImageHints();
+  #reading = new Map();
   constructor({ roots = [], rpc, mode = 'managed', executable = 'codex', socketPath,
     codexHome = process.env.CODEX_HOME || path.join(homedir(), '.codex'), timeoutMs = 15_000,
     retryMs = 10_000, spawnProcess = spawn, readOnlyFallback = true } = {}) {
@@ -149,7 +177,12 @@ export class Codex {
     const at = Date.now();
     if (method === 'thread/status/changed') this.live.set(id, { status: data.status, at });
     if (method === 'turn/started') this.live.set(id, { status: { type: 'active' }, turnId: data.turn?.id, at });
-    if (method === 'turn/completed') this.live.set(id, { status: { type: 'idle' }, at });
+    if (method === 'turn/completed') {
+      this.live.set(id, { status: { type: 'idle' }, at });
+      // Unowned desktop turns require a verified project and root-thread match in the index.
+      if (this.owned.has(id) && this.roots.includes(this.owned.get(id)) && data.turn?.id)
+        this.onFinish?.({id,turnId:data.turn.id,status:data.turn.status,at});
+    }
   }
   async ensure() {
     if (this.closed) throw new Error('Codex 服务已关闭');
@@ -172,7 +205,7 @@ export class Codex {
           // Never infer completion or automatically resend a mutation after disconnect.
           // A new managed process does not inherit ownership. In-flight
           // mutations mark their own uncertainty when their promises reject.
-          this.owned.clear();
+          this.owned.clear(); this.#imageHints.clear(); this.#reading.clear();
           this.live.clear(); this.rpc = null; this.mode = 'disconnected'; this.retryAfter = 0;
         });
         await rpc.request('initialize', { clientInfo: { name: 'jarvis_control_center', title: '贾维斯', version: '0.1.0' }, capabilities: { experimentalApi: true } });
@@ -260,32 +293,41 @@ export class Codex {
     // A list omits turns; only a fresh read can enable same-turn controls.
     return { mode: this.mode, threads };
   }
-  async rawRead(id) {
+  async rawRead(id, {compact = false, stateOnly = false} = {}) {
     this.validateId(id);
     const { thread } = await this.request('thread/read', { threadId: id, includeTurns: false });
     if (!thread || thread.id !== id) throw new Error('Codex 返回了不匹配的会话');
-    await this.canonical(thread.cwd);
+    const cwd = await this.canonical(thread.cwd);
     const turns = []; let cursor; let pages = 0;
     do {
-      const page = await this.request('thread/turns/list', { threadId: id, itemsView: 'full', sortDirection: 'desc', limit: 100, cursor });
+      const page = await this.request('thread/turns/list', { threadId: id, itemsView: compact || stateOnly ? 'summary' : 'full',
+        deferImages: true, sortDirection: 'desc', limit: 100, cursor });
       turns.push(...(page.data || []));
       if (cursor && cursor === page.nextCursor) throw new Error('Codex 历史分页没有前进');
       cursor = page.nextCursor; pages++;
     } while (cursor && pages < 10);
+    if (compact && !stateOnly) await completeSummaries(this.request.bind(this), id, turns);
     // Recheck metadata AFTER loading history: a persisted interrupted turn is not proof of idleness.
     const latest = await this.request('thread/read', { threadId: id, includeTurns: false });
-    if (latest.thread?.id !== id || await this.canonical(latest.thread?.cwd) !== await this.canonical(thread.cwd)) throw new Error('读取期间会话目录发生变化');
+    if (latest.thread?.id !== id || await this.canonical(latest.thread?.cwd) !== cwd) throw new Error('读取期间会话目录发生变化');
     return { thread: latest.thread, turns, truncated: !!cursor };
   }
-  async read(id) {
+  async read(id, {compact = false, stateOnly = false} = {}) {
     this.validateId(id); await this.ensure();
-    if (!this.rpc) return this.historyRead(id);
-    const { thread, turns, truncated } = await this.rawRead(id);
-    const items = [];
-    for (const turn of [...turns].reverse()) {
-      for (const item of turn.items || []) { const p = publicItem(item, `${turn.id}:${items.length}`); if (p) items.push(p); }
-      if (turn.error) items.push({ id: `${turn.id}:error`, type: 'error', text: textOf(turn.error.message) || '该轮任务失败' });
-    }
+    // Share only overlapping, read-only UI requests. Never reuse completed
+    // reads, mutation preflights, or data across a notification or reconnect.
+    if (!compact || stateOnly) return this.#readCurrent(id, compact, stateOnly);
+    const revision = this.revision.get(id), previous = this.#reading.get(id);
+    if (previous && previous.rpc === this.rpc && previous.revision === revision) return previous.promise;
+    const pending = {rpc:this.rpc, revision, promise:this.#readCurrent(id, true, false)};
+    this.#reading.set(id, pending);
+    try { return await pending.promise; }
+    finally { if (this.#reading.get(id) === pending) this.#reading.delete(id); }
+  }
+  async #readCurrent(id, compact, stateOnly) {
+    if (!this.rpc) return this.historyRead(id, compact);
+    const { thread, turns, truncated } = await this.rawRead(id, {compact, stateOnly});
+    const items = stateOnly ? [] : transcript(turns, compact ? new TranscriptImages(id, thread.cwd) : null, compact ? this.#imageHints : null);
     if (truncated) items.unshift({ id: 'history-limit', type: 'plan', text: '只展示最近 1,000 轮历史。' });
     const normalized = this.normalize(thread, turns);
     if (this.observable(normalized)) {
@@ -310,6 +352,66 @@ export class Codex {
       normalized.canSend = false;
     }
     return { thread: normalized, items };
+  }
+  async readVisibleItem(id, itemId) {
+    this.validateId(id);
+    if (typeof itemId !== 'string' || itemId.length > 256) return null;
+    return this.#indexedRead(id, this.#imageHints.get(id, 'item', itemId));
+  }
+  async #indexedRead(id, hint, ref) {
+    const rpc = this.rpc;
+    if (!rpc || !hint) return null;
+    const current = async () => {
+      const {thread} = await this.request('thread/read', {threadId:id, includeTurns:false});
+      if (thread?.id !== id || this.rpc !== rpc) throw new Error('会话已切换，请刷新后重试');
+      await this.canonical(thread.cwd);
+      return thread;
+    };
+    const thread = await current();
+    const request = this.request.bind(this);
+    let item;
+    try { item = await this.#imageHints.lookup(request, thread, hint); }
+    catch (error) {
+      if (error.rpcCode === -32601) return null;
+      throw error;
+    }
+    if (!item) return null;
+    const media = new TranscriptImages(id, thread.cwd, ref, hint.historical);
+    const visible = publicItem(item, hint.itemId, media, hint.turnId);
+    if (!visible || (ref && !visible.images?.some(image => image.ref === ref)))
+      throw Object.assign(new Error('图片不属于当前会话'), {status:404});
+    const value = ref ? {bytes:await media.resolve(request)} : {thread:this.normalize(thread),items:[visible]};
+    if ((await current()).cwd !== thread.cwd) throw new Error('读取图片期间会话发生变化');
+    return value;
+  }
+  async readImage(id, ref) {
+    this.validateId(id);
+    if (typeof ref !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(ref)) throw new Error('图片标识无效');
+    await this.ensure();
+    const live = !!this.rpc;
+    const indexed = live && await this.#indexedRead(id, this.#imageHints.get(id,'image',ref), ref);
+    if (indexed) return indexed;
+    const current = async () => live
+      ? (await this.request('thread/read', { threadId: id, includeTurns: false })).thread
+      : (await this.historyRows(id))[0];
+    const liveResult = live ? await this.rawRead(id, {compact:true}) : null;
+    const thread = live ? liveResult.thread : await current();
+    if (thread?.id !== id) throw new Error('会话不存在');
+    const cwd = await this.canonical(thread.cwd);
+    const media = new TranscriptImages(id, thread.cwd, ref);
+    let items;
+    if (live) items = transcript(liveResult.turns, media);
+    else {
+      const result = await this.rollout(thread, true, media);
+      if (result.unavailable) throw new Error('会话图片暂不可用');
+      items = result.items;
+    }
+    if (!items.some(item => item.images?.some(image => image.ref === ref))) throw Object.assign(new Error('图片不属于当前会话'), {status:404});
+    const bytes = await media.resolve(this.request.bind(this));
+    const latest = await current();
+    if (latest?.id !== id || await this.canonical(latest.cwd) !== cwd || !live && latest.rollout_path !== thread.rollout_path)
+      throw new Error('读取图片期间会话发生变化');
+    return {bytes};
   }
   resumeCandidate(raw, state, turns) {
     const latest = turns[0];
@@ -425,7 +527,7 @@ export class Codex {
         await this.verifyPolicy(result, cwd);
         id = result.thread.id; this.validateId(id); this.owned.set(id, cwd);
       } else {
-        const state = await this.read(id);
+        const state = await this.read(id, {stateOnly:true});
         const actualCwd = await this.canonical(state.thread.cwd);
         if (cwd && await this.canonical(cwd) !== actualCwd) throw new Error('不能把已有任务切换到其他项目');
         cwd = actualCwd;
@@ -450,7 +552,7 @@ export class Codex {
           if(!resume||reason!=='thread '+id+' already has an active writer')throw error;
           if(model)throw Error('桌面 Codex 持有原会话，无法远程更换模型。请选择沿用原模型再发送，或在桌面更改模型。指令未提交。');
           if(allowDesktop!==true||!UUID.test(requestId))throw Error('桌面 Codex 正在使用该会话。请保留原稿，刷新后通过原会话发送。');
-          const latest=(await this.read(id)).thread;
+          const latest=(await this.read(id, {stateOnly:true})).thread;
           if(latest.cwd!==cwd||!latest.canResume||latest.queueCount!==0||latest.lastTurnId!==state.thread.lastTurnId)
             throw Error('原会话状态已变更，请刷新后确认当前轮次。指令未提交。');
           const queued=await this.queueLocked({id,text,requestId,expectedCwd:cwd,emptyOnly:true});
@@ -480,7 +582,7 @@ export class Codex {
   async interrupt({ id, expectedTurnId } = {}) {
     this.validateId(id);
     return this.withLock(id, async () => {
-      const { thread } = await this.read(id);
+      const { thread } = await this.read(id, {stateOnly:true});
       if (!expectedTurnId || !thread.canSteer || thread.turnId !== expectedTurnId) throw new Error('当前轮次不匹配或无法连接原运行实例，已拒绝停止');
       await this.request('turn/interrupt', { threadId: id, turnId: expectedTurnId });
       return { id, turnId: expectedTurnId };
@@ -580,15 +682,16 @@ export class Codex {
     }
     return result;
   }
-  async historyRead(id) {
+  async historyRead(id, compact = false) {
     const row = (await this.historyRows(id))[0];
     if (!row || !await this.allowed(row.cwd)) throw new Error('该会话不存在或不属于授权项目');
-    const { items, events, unavailable } = await this.rollout(row, true);
+    const media = compact ? new TranscriptImages(id, row.cwd) : null;
+    const { items, events, unavailable } = await this.rollout(row, true, media);
     if (unavailable) items.push({ id: 'history-unavailable', type: 'error', text: '历史日志暂不可读；未尝试恢复或启动该任务。' });
     const turns=await latestTurns(this.codexHome,[row]);
     return { thread: await this.historyThread(row, await this.observation(row,turns,events)), items };
   }
-  async rollout(row, includeItems) {
+  async rollout(row, includeItems, media) {
     const items = [], events = {}, seen = new Set(); let stream, eventTurn;
     try {
       const root = await realpath(path.join(this.codexHome, 'sessions'));
@@ -596,24 +699,24 @@ export class Codex {
       if (!within(root, file) || !file.endsWith('.jsonl')) return { items, events, unavailable: true };
       const metadata = await stat(file);
       if (includeItems && metadata.size > 64 * 1024 * 1024) return { items, events, unavailable: true };
-      const fingerprint = `${metadata.ino}:${metadata.size}:${metadata.mtimeMs}`;
+      const fingerprint = JSON.stringify([row.id, row.cwd, metadata.ino, metadata.size, metadata.mtimeMs]);
       const cached = this.rolloutCache.get(file);
       if (cached?.fingerprint === fingerprint) {
         if (!includeItems) return {items,events:{...cached.value.events}};
-        if (cached.full) return structuredClone(cached.value);
+        if (!media?.requested && cached.full && cached.compact === !!media) return structuredClone(cached.value);
       }
       stream = createReadStream(file, { encoding: 'utf8', start: includeItems?0:Math.max(0,metadata.size-384*1024) });
       const lines = createInterface({ input: stream, crlfDelay: Infinity }); let lineNo = 0;
       for await (const line of lines) {
         lineNo++; let entry;
         try { entry = JSON.parse(line); } catch { continue; }
-        if (entry.type === 'response_item' && includeItems && entry.payload?.type === 'message' && entry.payload.role === 'user') {
-          const item = publicItem({ type: 'userMessage', content: entry.payload.content }, `log:${lineNo}`);
-          if (item) items.push(item);
-          continue;
-        }
+        // Even role=user response items may contain environment or injected
+        // instructions. Only public events belong in the fallback transcript.
+        if (entry.type === 'session_meta' && entry.payload?.id && entry.payload.id !== row.id)
+          return {items:[], events:{}, unavailable:true};
         if (entry.type !== 'event_msg') continue;
         const e = entry.payload || {};
+        if (e.thread_id && e.thread_id !== row.id) continue;
         const lastEvent = { task_started: 'started', task_complete: 'completed', turn_aborted: 'aborted' }[e.type];
         if (lastEvent) {
           events.lastEvent = lastEvent; events.lastEventAt = Date.parse(entry.timestamp) || null;
@@ -625,17 +728,21 @@ export class Codex {
         }
         if (!includeItems) continue;
         let item;
-        if (e.type === 'item_completed') item = publicItem(e.item, `log:${lineNo}`);
-        else if (e.type === 'user_message') item = { id: `log:${lineNo}`, type: 'user', text: textOf(e.message).slice(0, 100_000) };
-        // Other raw response_item (including all assistant/reasoning content) is never rendered.
+        if (e.type === 'item_completed') item = publicItem(e.item, `log:${lineNo}`, media, e.turn_id);
+        else if (e.type === 'user_message') {
+          const content = [{type:'text', text:e.message}];
+          if (Array.isArray(e.images)) for (const url of e.images) content.push({type:'image', url});
+          if (Array.isArray(e.local_images)) for (const path of e.local_images) content.push({type:'localImage', path});
+          item = publicItem({type:'userMessage', content}, `log:${lineNo}`, media, e.turn_id);
+        }
         if (item && !seen.has(item.id)) { seen.add(item.id); items.push(item); if (items.length > 2000) items.shift(); }
       }
       const value = { items, events };
       if (this.rolloutCache.size >= 1000) this.rolloutCache.delete(this.rolloutCache.keys().next().value);
-      this.rolloutCache.set(file, { fingerprint, full: includeItems, value: structuredClone(value) });
+      this.rolloutCache.set(file, { fingerprint, full: includeItems, compact:!!media, value: structuredClone(value) });
       return value;
     } catch { return { items, events, unavailable: true }; }
     finally { stream?.destroy(); }
   }
-  close() { this.closed = true; this.rpc?.close?.(); this.rpc = null; this.live.clear(); this.rolloutCache.clear(); this.mode = 'closed'; }
+  close() { this.closed = true; this.rpc?.close?.(); this.rpc = null; this.live.clear(); this.rolloutCache.clear(); this.#reading.clear(); this.#imageHints.clear(); this.mode = 'closed'; }
 }

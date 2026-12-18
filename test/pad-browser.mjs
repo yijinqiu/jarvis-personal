@@ -156,14 +156,20 @@ async function pairedDevice({name,manager=false,viewport,userAgent,isMobile=fals
 
 async function home(page){
   await page.click('#homeNav')
+  await page.waitForSelector('#question')
+}
+async function options(page){
+  if(!await page.isVisible('#chatTargets'))await page.click('#chatSettings > summary')
   await page.waitForSelector('#chatTargets')
 }
 async function target(page,name){
+  await options(page)
   const choice=page.locator('#chatTargets [data-target='+name+']')
   await choice.click()
   assert.equal(await choice.getAttribute('aria-pressed'),'true')
 }
 async function say(page,text){
+  if(await page.isVisible('#chatTargets'))await page.keyboard.press('Escape')
   await page.fill('#question',text)
   await page.click('#ask')
 }
@@ -303,6 +309,7 @@ try{
   await pad.page.locator('#quickMessages a[href="mihome://"]').last().waitFor()
   assert.equal(await pad.page.locator('#quickMessages .padSend').count(),0)
   assert.equal(sentByPad(),before)
+  await options(pad.page)
   await pad.page.locator('#targetOptions').getByText('快捷指令',{exact:true}).click()
   await pad.page.fill('#trigger','回家')
   await pad.page.fill('#shortcutName','测试灯光')
@@ -315,6 +322,7 @@ try{
   assert.equal(await pad.page.locator('#padLaunch').getAttribute('href'),'shortcuts://run-shortcut?name='+encodeURIComponent('测试灯光'))
   await pad.page.click('#padReject')
   await canceledInbox(pad.page)
+  await options(pad.page)
   const left=pad.page.waitForResponse(r=>new URL(r.url()).pathname==='/jarvis/api/answer'&&r.request().postDataJSON()?.op==='leave')
   await pad.page.click('#padReceive')
   assert.equal((await left).ok(),true)
@@ -327,7 +335,9 @@ try{
     userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'})
   await windows.page.goto(entry)
   await home(windows.page)
+  await options(windows.page)
   await windows.page.selectOption('#jobScope',project)
+  await windows.page.keyboard.press('Escape')
   await windows.page.selectOption('#homeModel','test-model')
   await say(windows.page,'检查模拟项目的失败测试，修好并复测')
   await textAt(windows.page,'#quickMessages .waiting',/命令未通过/)
@@ -363,6 +373,7 @@ try{
   await textAt(pad.page,'#quickMessages .waiting',/命令未通过/)
   assert.match(prompts[3].input,/模拟修复已复测通过/)
   expectedReset.add(pad.page)
+  await options(pad.page)
   await pad.page.click('#resetChat')
   await pad.page.waitForFunction(()=>!document.querySelector('#ask').disabled)
   assert.equal(jobs.status(pad.id).status,'missing')

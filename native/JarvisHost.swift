@@ -382,10 +382,10 @@ final class InputController {
 
 @MainActor final class Host: NSObject, NSApplicationDelegate {
     let writer: PacketWriter
-    private let integrated: Bool
-    init(output: Int32? = nil) {
-        self.integrated = output != nil
-        self.writer = PacketWriter(output: output ?? STDOUT_FILENO)
+    private let session: Int32?
+    init(session: Int32? = nil) {
+        self.session = session
+        self.writer = PacketWriter(output: session ?? STDOUT_FILENO)
         super.init()
     }
     private let input = InputController()
@@ -419,10 +419,10 @@ final class InputController {
         status(force: true)
         timer = Timer.scheduledTimer(timeInterval: 2, target: self, selector: #selector(pollStatus), userInfo: nil, repeats: true)
         if let timer { RunLoop.main.add(timer, forMode: .common) }
-        if !integrated {
-            readStdin()
-            if CommandLine.arguments.contains("--authorize") && !testDeny { authorize() }
-        }
+        readCommands(from: session ?? STDIN_FILENO)
+        #if !JARVIS_REMOTE
+        if CommandLine.arguments.contains("--authorize") && !testDeny { authorize() }
+        #endif
     }
     @objc private func pollStatus() {
         if capturing && (!enabled || !screenPermission || !displayExists()) { stop() }
@@ -444,7 +444,7 @@ final class InputController {
         let screen = screenPermission, accessible = inputPermission
         let state: [String: Any] = ["type": "ready", "displays": displays(), "screen": screen, "input": accessible,
                                    "enabled": enabled, "inputEnabled": inputEnabled, "capturing": capturing,
-                                   "permissionOwner": integrated ? "贾维斯" : "JarvisHost"]
+                                   "permissionOwner": session != nil ? "贾维斯远控" : "JarvisHost"]
         let data = (try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])) ?? Data()
         if force || data != lastReady { writer.json(state); lastReady = data }
         statusItem?.button?.title = capturing ? "贾维斯 ●" : (enabled ? "贾维斯 ◉" : "贾维斯 ○")
@@ -473,8 +473,8 @@ final class InputController {
         menu.addItem(.separator())
         _ = item("授权屏幕录制与辅助功能…", #selector(authorize))
         _ = item("停用全部远程访问", #selector(disableAll))
-        if integrated {
-            _ = item("显示当前贾维斯应用", #selector(revealBundle))
+        if session != nil {
+            _ = item("显示贾维斯远控应用", #selector(revealBundle))
         } else {
             _ = item("退出贾维斯远控助手", #selector(quit))
         }
@@ -515,7 +515,7 @@ final class InputController {
         alert.messageText = "贾维斯 · 远程桌面"
         let screen = screenPermission ? "已授权" : "待授权"
         let input = inputPermission ? "已授权" : "待授权"
-        let lead = integrated ? "请在「隐私与安全性」中为「贾维斯」授权。设置后若仍未生效，请按 ⌘Q 退出再重开。\n" : ""
+        let lead = session != nil ? "请在「隐私与安全性」中为「贾维斯远控」授权。设置后若仍未生效，请退出并重新打开主应用。\n" : ""
         alert.informativeText = lead + "录屏与系统录音：\(screen)　辅助功能：\(input)\n只有已配对的设备才能连接。开启键鼠控制后，控制端可操作这台 Mac。"
         let view = NSButton(checkboxWithTitle: "允许远程查看", target: nil, action: nil)
         let control = NSButton(checkboxWithTitle: "允许键鼠控制", target: nil, action: nil)
@@ -606,13 +606,6 @@ final class InputController {
             await finishSession(); writer.json(["type": "stopped"]); status(force: true)
         }
     }
-    func hostWillExit() {
-        guard integrated else { return }
-        timer?.invalidate()
-        quitting = true; generation += 1; capturing = false
-        pipeline?.suspend()
-        input.release(allowed: inputPermission)
-    }
     func handle(_ command: [String: Any]) {
         guard !quitting else { return }
         do {
@@ -652,12 +645,17 @@ final class InputController {
             }
         } catch { self.error(String(describing: error)) }
     }
-    private func readStdin() {
+    private func readCommands(from fd: Int32) {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             var pending = Data(); var bytes = [UInt8](repeating: 0, count: 8192)
             while true {
-                let count = Darwin.read(STDIN_FILENO, &bytes, bytes.count)
+                let count = Darwin.read(fd, &bytes, bytes.count)
                 if count < 0 && errno == EINTR { continue }
+                // The packet writer shares this nonblocking duplex descriptor.
+                if count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                    if poll(&event, 1, -1) >= 0 || errno == EINTR { continue }
+                }
                 if count <= 0 { DispatchQueue.main.async { self.quit() }; return }
                 pending.append(contentsOf: bytes.prefix(count))
                 while let end = pending.firstIndex(of: 10) {
@@ -694,7 +692,7 @@ final class InputController {
     }
 }
 
-#if !JARVIS_MAC
+#if !JARVIS_REMOTE
 func selfTest() throws {
     let packet = framePacket(2, Data([0xAB, 0xCD]))
     guard packet == Data([0, 0, 0, 3, 2, 0xAB, 0xCD]) else { throw HostError.message("Packet framing") }

@@ -42,6 +42,21 @@ function fixture(t){
     writes:()=>calls.filter(c=>c.init.method==='POST')}
 }
 
+test('自动选灯只在无匹配时转交米家，精确匹配、重名或状态未知都不重复发起操作',async t=>{
+  const {house,state,writes}=fixture(t)
+  const query=()=>house.query('关闭主卧床头灯','device',{allowUnmatched:true})
+  assert.equal(await query(),null)
+  await house.configure(connection)
+  assert.equal(await query(),null)
+  state['light.bed'][0]='主卧床头灯'
+  assert.equal((await query()).action.label,'关闭主卧床头灯')
+  state['light.living'][0]='主卧床头灯'
+  assert.match((await query()).text,/请指定/)
+  delete state['light.bed']
+  assert.match((await query()).text,/状态未知/)
+  assert.equal(writes().length,0)
+})
+
 test('configure validates each chosen state before replacing private local credentials',async t=>{
   const {dir,house,options,calls}=fixture(t)
   assert.equal(await house.query('请介绍一下自己','d'),null)

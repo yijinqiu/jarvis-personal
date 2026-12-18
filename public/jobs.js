@@ -28,7 +28,7 @@ export function homeJobs({$,api,account,txt,el,button,scroll,wait,toast}){
     return select.value
   }
   function target(name){
-    $('jobBar').hidden=!enabled()||name==='pad'
+    $('jobBar').hidden=!enabled()||name==='pad'||name==='android'
     scope()
   }
   function reset(){

@@ -7,7 +7,10 @@ import struct
 import subprocess
 
 root = pathlib.Path(__file__).resolve().parent.parent
-host = pathlib.Path(os.environ.get("JARVIS_BUILD_DIR", root / "build")) / "JarvisHost.app/Contents/MacOS/JarvisHost"
+build = pathlib.Path(os.environ.get("JARVIS_BUILD_DIR", root / "build"))
+if build.name != "Jarvis.noindex":
+    build /= "Jarvis.noindex"
+host = build / "JarvisHost-test"
 result = subprocess.run([str(host), "--self-test-encoder"],
                         capture_output=True, timeout=10)
 assert result.returncode == 0, result.stderr.decode(errors="replace")

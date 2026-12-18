@@ -31,3 +31,22 @@ test('integrated host keeps the parent pipe open and correctly frames split desk
   assert.equal(output.writable,true)
   output.end()
 })
+
+test('the standalone permission owner remains identifiable when its bridge goes offline',()=>{
+  const input=new PassThrough(),output=new PassThrough(),desktop=new Desktop('/not-used')
+  desktop.attach(input,output,'贾维斯远控')
+  assert.equal(desktop.status.permissionOwner,'贾维斯远控')
+  assert.equal(desktop.status.available,false)
+  const signal=data=>desktop.packet(Buffer.concat([Buffer.of(0),Buffer.from(JSON.stringify({type:'ready',permissionOwner:'贾维斯远控',displays:[],...data}))]))
+  signal({screen:true,input:true,enabled:true,inputEnabled:true})
+  assert.equal(desktop.status.available,true)
+  let closed=0
+  desktop.client={readyState:1,close:()=>{closed++},terminate:()=>{}}
+  signal({available:false})
+  assert.equal(closed,1)
+  assert.equal(desktop.status.available,false)
+  assert.equal(desktop.status.screen,undefined)
+  assert.equal(desktop.status.permissionOwner,'贾维斯远控')
+  assert.equal(output.writable,true)
+  desktop.close();input.end();output.end()
+})

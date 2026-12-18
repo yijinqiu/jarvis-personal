@@ -11,7 +11,8 @@ const defaults={
 class TailnetError extends Error {
   constructor(message,status=503){super(message);this.status=status}
 }
-export const tailnetEnabled=env=>env?.JARVIS_TAILSCALE==='1'
+export const tailnetEnabled=(env,macWindow=false)=>env?.JARVIS_TAILSCALE==='1'||
+  (macWindow===true&&env?.JARVIS_TAILSCALE===undefined)
 const cancelled=()=>new TailnetError('本次专网连接已取消。',409)
 
 // Serve configurations may include nested foreground sessions or other
@@ -29,6 +30,8 @@ function occupied(config){
   return false
 }
 function address(status){
+  if(status?.BackendState==='Stopped')
+    throw new TailnetError('请先在 Mac 菜单栏连接 Tailscale，再点「开启专网访问」。')
   const raw=status?.Self?.DNSName
   const host=typeof raw==='string'?raw.toLowerCase().replace(/\.$/,''):''
   if(status?.BackendState!=='Running'||!/^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net$/.test(host))
@@ -36,8 +39,8 @@ function address(status){
   return 'https://'+host+':8443'
 }
 
-// No CLI probes, listener or restore-on-launch. Both the environment flag
-// and an explicit local request are required before the private route opens.
+// No CLI probes, listener or restore-on-launch. The switch only opens
+// the private route after an explicit local request.
 export class Tailnet {
   #server; #publish; #io; #active=null; #closed=false
   constructor({server,setOrigin},dependencies={}){

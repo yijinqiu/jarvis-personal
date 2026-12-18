@@ -81,11 +81,14 @@ const configError=()=>Object.assign(new Error('中继配置尚未就绪，请在
  */
 export class Tunnel {
   #io; #config; #directory; #key; #known; #child=null
+  #probe; #health=null; #lastVerifiedAt=null; #nextRetryAt=null; #issue=null
+  #lostAt=null; #recoveredAt=null
   #wanted=false; #epoch=0; #phase='idle'; #retry=null; #failures=0; #watching=false
-  constructor({state,root},dependencies={}){
+  constructor({state,root,probe},dependencies={}){
     if(typeof state!=='string'||typeof root!=='string'||!isAbsolute(state)||!isAbsolute(root)||
        /[\0\r\n"\\%$]/.test(state+root))throw new TypeError('中继需要不含 SSH 展开字符的绝对路径。')
     this.#io={...defaults,...dependencies}
+    this.#probe=probe
     this.#directory=join(state,'relay')
     this.#key=join(this.#directory,'id_ed25519')
     this.#known=join(this.#directory,'known_hosts')
@@ -107,13 +110,17 @@ export class Tunnel {
   }
   status(){
     const configured=this.#configured()
-    return {configured,phase:!configured&&!this.#child&&!this.#wanted?'unconfigured':this.#phase}
+    const phase=!configured&&!this.#child&&!this.#wanted?'unconfigured':this.#phase
+    if(!this.#probe)return {configured,phase}
+    return {configured,phase,health:this.#health,lastVerifiedAt:this.#lastVerifiedAt,
+      nextRetryAt:this.#nextRetryAt,issue:this.#issue,lostAt:this.#lostAt,recoveredAt:this.#recoveredAt}
   }
   async start(){
     if(!this.#configured())throw configError()
     if(this.#wanted)return this.status()
     this.#wanted=true
     const epoch=++this.#epoch
+    this.#health=this.#lastVerifiedAt=this.#issue=this.#lostAt=this.#recoveredAt=null
     this.#failures=0
     this.#cancelRetry()
     this.#watchExit()
@@ -151,7 +158,47 @@ export class Tunnel {
   }
   #timer(fn,ms){const timer=this.#io.setTimeout(fn,ms);timer.unref?.();return timer}
   #clear(timer){if(timer!==null&&timer!==undefined)this.#io.clearTimeout(timer)}
-  #cancelRetry(){this.#clear(this.#retry);this.#retry=null}
+  #cancelRetry(){this.#clear(this.#retry);this.#retry=null;this.#nextRetryAt=null}
+  #lost(issue){
+    if(this.#lostAt===null||this.#recoveredAt!==null)this.#lostAt=this.#io.now()
+    this.#recoveredAt=null
+    this.#issue=issue
+  }
+  async #check(record){
+    if(!this.#probe||!this.#active(record))return
+    record.check=new AbortController()
+    let result
+    try{result=await this.#probe(record.check.signal)}catch{result='unreachable'}
+    if(!this.#active(record))return
+    record.check=null
+    this.#health=result
+    if(result==='ok'){
+      this.#lastVerifiedAt=this.#io.now()
+      if(this.#lostAt!==null)this.#recoveredAt??=this.#lastVerifiedAt
+      this.#issue=null
+    }else if(result!=='limited')this.#lost(result)
+    // A TLS failure on this Mac is not proof that other clients lost access.
+    // Never tear down an active tunnel just because a probe failed.
+    record.checkTimer=this.#timer(()=>this.#check(record),result==='ok'||result==='limited'?30000:10000)
+  }
+  #active(record){
+    return this.#wanted&&this.#child===record&&record.epoch===this.#epoch&&!record.closed&&!record.stopping
+  }
+  #cancelCheck(record){
+    this.#clear(record.checkTimer)
+    record.check?.abort()
+    this.#health=null
+  }
+  #spawnFailure(record,error){
+    if(!this.#active(record))return
+    if(['EAGAIN','EMFILE','ENFILE','ENOMEM'].includes(error?.code)){
+      record.issue='resources'
+    }else{
+      this.#wanted=false;this.#phase='failed'
+    }
+    if(!record.process?.pid)this.#finished(record)
+    else this.#terminate(record)
+  }
   #launch(epoch){
     if(!this.#wanted||epoch!==this.#epoch||this.#child)return
     if(!this.#configured()){
@@ -173,20 +220,13 @@ export class Tunnel {
       ],{stdio:['ignore','ignore','pipe'],shell:false,detached:false,
         env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin',LANG:'C',LC_ALL:'C',SSH_ASKPASS_REQUIRE:'never'}})
       record.process.stderr?.on('data',data=>this.#diagnostic(record,data))
-      record.process.once('error',()=>{
-        if(this.#child!==record||record.closed)return
-        this.#wanted=false;this.#phase='failed'
-        if(!record.process.pid)this.#finished(record)
-        else this.#terminate(record)
-      })
+      record.process.once('error',error=>this.#spawnFailure(record,error))
       record.process.once('close',()=>this.#finished(record))
       record.connectTimer=this.#timer(()=>{
         if(this.#child!==record||record.closed||record.stopping)return
-        this.#phase='retrying';this.#terminate(record)
+        record.issue='timeout';this.#phase='retrying';this.#terminate(record)
       },30000)
-    }catch{
-      this.#wanted=false;this.#phase='failed';this.#finished(record)
-    }
+    }catch(error){this.#spawnFailure(record,error)}
   }
   #diagnostic(record,data){
     if(this.#child!==record||record.closed||record.stopping||record.epoch!==this.#epoch)return
@@ -200,17 +240,24 @@ export class Tunnel {
       if(/^Permission denied \(|^.*: Permission denied \(publickey|^Load key .*: (invalid format|error in libcrypto)/.test(line)){
         this.#wanted=false;this.#phase='authentication-failed';this.#terminate(record);return
       }
+      if(/remote port forwarding failed|remote forward failure for:/i.test(line))record.issue='bind'
+      else if(/could not resolve hostname/i.test(line))record.issue='dns'
+      else if(/timed out|timeout, server|server .*not responding/i.test(line))record.issue='timeout'
+      else if(/connection reset|connection refused|no route to host|network is unreachable|broken pipe/i.test(line))record.issue='network'
       // A stable process, TCP connection or authentication message alone does
       // not prove the remote bind succeeded. Unknown SSH output stays connecting.
       if(/^debug1: remote forward success for: listen \[?127\.0\.0\.1\]?:14784, connect \[?127\.0\.0\.1\]?:47834$/.test(line)){
+        if(record.confirmedAt!==null)continue
         record.confirmedAt=this.#io.now();this.#clear(record.connectTimer);record.connectTimer=null
         this.#phase='forwarding'
+        if(this.#probe){this.#health='checking';void this.#check(record)}
       }
     }
   }
   #terminate(record){
     if(record.closed||record.stopping)return
     record.stopping=true;record.buffer=''
+    this.#cancelCheck(record)
     this.#clear(record.connectTimer);record.connectTimer=null
     record.killTimer=this.#timer(()=>{
       if(!record.closed)try{record.process?.kill('SIGKILL')}catch{}
@@ -220,14 +267,17 @@ export class Tunnel {
   #finished(record){
     if(record.closed)return
     record.closed=true;record.buffer=''
+    this.#cancelCheck(record)
     this.#clear(record.connectTimer);this.#clear(record.killTimer)
     if(this.#child===record)this.#child=null
     record.resolve()
     if(!this.#wanted){this.#unwatchExit();return}
     if(record.epoch!==this.#epoch)return
+    this.#lost(record.issue||'disconnected')
     if(record.confirmedAt!==null&&this.#io.now()-record.confirmedAt>=60000)this.#failures=0
-    const delay=Math.min(30000,1000*2**Math.min(this.#failures++,5))
+    const delay=Math.min(15000,1000*2**Math.min(this.#failures++,4))
     this.#phase='retrying'
-    this.#retry=this.#timer(()=>{this.#retry=null;this.#launch(record.epoch)},delay)
+    this.#nextRetryAt=this.#io.now()+delay
+    this.#retry=this.#timer(()=>{this.#retry=null;this.#nextRetryAt=null;this.#launch(record.epoch)},delay)
   }
 }

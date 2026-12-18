@@ -1,0 +1,138 @@
+/* Production temporary chat. Load after console.css; shared glass and theme
+   tokens come from the application shell. No demonstration data is displayed. */
+#home #quick.agent{position:relative;top:auto;display:flex;flex-direction:column;gap:14px;height:auto;min-height:0;max-height:none;padding:0;border:0;background:none;box-shadow:none;isolation:auto;color:var(--text)}
+#quick.agent .agentcard{position:relative;display:flex;flex:1;flex-direction:column;min-width:0;min-height:390px;padding:24px 26px;border-radius:28px;gap:14px;overflow:visible;box-shadow:inset 0 1px var(--light-edge),inset 0 0 0 1px var(--edge),var(--lift)}
+#quick .agenthead{display:flex;align-items:center;gap:9px;min-width:0;flex:none}
+#quick .agenthead h2{margin:0;color:var(--text);font:inherit;font-size:23px;font-weight:650;line-height:1.3;letter-spacing:-.4px;white-space:nowrap;text-shadow:none}
+#quick .agenthead .button{min-height:35px;padding:7px 11px;border-radius:11px;font-size:13px;line-height:1.4;white-space:nowrap}
+#quick .agentSettings{position:static;min-width:0;flex:none}
+#quick .agentSettings>summary{display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;color:var(--blue);background:var(--tintbtn);font-weight:600}
+#quick .agentSettings>summary::-webkit-details-marker{display:none}
+#quick .agentSettings>summary:focus-visible,#quick :is(button,select):focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+#quick .agentSettingsPanel{position:absolute;top:70px;right:20px;left:20px;z-index:12;max-height:min(64dvh,500px);overflow:auto;padding:18px;border-radius:20px;background:var(--panel);box-shadow:0 15px 50px #10234228;border:1px solid var(--edge);backdrop-filter:none;-webkit-backdrop-filter:none}
+#quick .agentSettingsPanel h3{margin:0 0 12px;font-size:15px;font-weight:600;color:var(--faded)}
+#quick #chatTargets{display:flex;gap:7px;border:0;padding:0;margin:0;background:none}
+#quick #chatTargets button{flex:1;min-height:40px;padding:8px;border:1px solid var(--rule);border-radius:11px;background:var(--tile);color:var(--text);box-shadow:none;font:inherit;font-size:14px}
+#quick #chatTargets button[aria-pressed=true]{color:var(--blue);border-color:var(--blue);background:var(--tintbtn)}
+#quick #targetHint{margin:12px 0 0;color:var(--faded);font:inherit;font-size:13px;line-height:1.6;gap:8px}
+#quick #targetOptions{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0 0}
+#quick #targetOptions button,#quick .agentAdvanced button,#quick .agentEmpty button{min-height:36px;padding:7px 11px;background:var(--tile);border:1px solid var(--rule);border-radius:10px;color:var(--text);box-shadow:none;font:inherit;font-size:13px;white-space:normal}
+#quick #jobBar{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;margin:18px 0 0}
+#quick #jobBar label{display:block;color:var(--faded);font:inherit;font-size:13px}
+#quick #jobBar label:before{display:none}
+#quick #jobScope{width:100%;min-width:0;min-height:42px;padding:9px 11px;color:var(--text);background:var(--tile);border:1px solid var(--rule);border-radius:11px;font:inherit;font-size:14px}
+#quick .agentAdvanced{display:flex;flex-wrap:wrap;gap:8px;padding-top:15px;margin-top:15px;border-top:1px solid var(--rule)}
+#quick .agentSettingsNote{margin:12px 0 0;color:var(--faded);font-size:12px;line-height:1.6}
+#quick .agentContext{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--faded);font-size:12px;min-height:0}
+#quick #quickStatus{color:var(--blue);font-size:11px;letter-spacing:.7px}
+#quick.routePreview .agentContext #quickStatus{color:var(--blue);font-weight:600;letter-spacing:0}
+#quick #chatScopeSummary:not(:empty):before{content:'·';margin-right:8px;color:var(--weak)}
+#quick .chatStage{position:relative;flex:1 1 auto;min-height:160px;max-height:54dvh;padding:5px 0 12px;overflow:auto;overscroll-behavior:contain;border:0;border-radius:0;background:none;box-shadow:none;scrollbar-width:thin;user-select:text;-webkit-user-select:text}
+#quick.talking .chatStage{flex-basis:auto}
+#quick .agentEmpty{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:10px;min-height:170px;color:var(--faded)}
+#quick .agentEmpty b{color:var(--text);font:inherit;font-size:22px;font-weight:550;text-shadow:none}
+#quick .agentEmpty p{margin:0;font-size:14px;line-height:1.6}
+#quick .agentClock{display:none}
+#quick.talking .agentEmpty{display:none}
+#quick #quickMessages{display:flex;flex-direction:column;gap:19px;overflow-wrap:anywhere}
+#quick #quickMessages article{display:flex;flex-direction:column;gap:6px;padding:0;border:0;background:none;color:var(--text);font:inherit;font-size:16px;line-height:1.65;white-space:pre-wrap;min-width:0}
+#quick #quickMessages article>b{color:var(--text);font:inherit;font-size:16px;font-weight:650;letter-spacing:-.2px}
+#quick #quickMessages .mine{align-self:flex-end;max-width:90%;background:linear-gradient(125deg,#247bf7,#3264f0);color:white;padding:11px 16px;border-radius:18px 18px 5px 18px}
+#quick #quickMessages .mine>b{display:none}
+#quick #quickMessages .waiting{color:var(--faded)}
+#quick #quickMessages .warning{color:var(--text);border-left:3px solid var(--blue);padding-left:12px}
+#quick #quickMessages :is(button,a){align-self:flex-start;max-width:100%;margin-top:5px;border-radius:11px;min-height:38px;padding:8px 12px;white-space:normal;overflow-wrap:anywhere;font:inherit;font-size:14px;line-height:1.5;color:var(--blue);background:var(--tintbtn);border:1px solid var(--rule);box-shadow:none;text-decoration:none}
+#quick #quickMessages .jobDetails,#quick #quickMessages .padProgress{color:var(--faded);font:inherit;font-size:13px;white-space:normal}
+#quick #quickMessages .padChoices{display:flex;flex-wrap:wrap;gap:8px}
+#quick .composer{flex:none;position:relative;display:flex;flex-direction:column;padding:15px;border:1px solid var(--rule);border-radius:20px;background:var(--tile);min-width:0}
+#quick .composer:focus-within{outline:1.5px solid var(--blue);outline-offset:3px}
+#quick #question{display:block;width:100%;min-height:60px;max-height:130px;padding:0 2px;resize:none;border:0;border-radius:0;outline:0;background:transparent;box-shadow:none;color:var(--text);font:inherit;font-size:17px;line-height:1.55}
+#quick #question::placeholder{color:var(--weak);opacity:1}
+#quick .composeActions{display:flex;align-items:center;gap:9px;margin-top:10px;min-width:0}
+#quick .composeActions :is(button,select),#quick .agentModelDefault{font:inherit;font-size:14px;min-height:45px;border-radius:13px;box-shadow:none}
+#quick .agentModel{min-width:0;max-width:37%;flex:0 1 auto}
+#quick .homeModelField{display:block;min-width:0}
+#quick #homeModel{width:100%;max-width:180px;padding:10px;color:var(--faded);background:transparent;border:1px solid var(--rule);text-overflow:ellipsis}
+#quick .agentModelDefault{display:flex;align-items:center;padding:9px 12px;color:var(--faded);border:1px solid var(--rule);white-space:nowrap}
+#quick .agentModel:has(.homeModelField:not([hidden])) .agentModelDefault{display:none}
+#quick[data-target=pad] .agentModel{display:none}
+#quick #speak{flex:1;justify-content:center;white-space:nowrap;padding:9px 13px;color:white;background:linear-gradient(115deg,#3389ff,#3c5df8);border:1px solid #ffffff24;box-shadow:inset 0 1px #ffffff35}
+#quick #speak[aria-pressed=true]{background:var(--blue);filter:brightness(.85)}
+#quick #ask{flex:0 0 auto;min-width:64px;padding:9px 15px;color:var(--blue);background:var(--tintbtn);border:0}
+#quick .composer.nonempty #ask{background:var(--blue);color:var(--frost)}
+#quick .choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;flex:none}
+#quick .choices .shortcut{display:flex;align-items:center;justify-content:center;gap:8px}
+#quick .choices svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;color:var(--blue)}
+#quick .choices [data-shortcut=lights] svg{color:light-dark(#b16a07,#ffce72)}
+#quick .choices [data-shortcut=display] svg{color:var(--green)}
+#shortcutResult{grid-column:1/-1;color:var(--faded);line-height:1.55;font-size:14px;text-align:center;overflow-wrap:anywhere}
+#shortcutResult :is(button,a){display:inline-flex;color:var(--blue);background:var(--tintbtn);border:1px solid var(--rule);text-decoration:none;border-radius:10px;align-items:center;min-height:36px;margin:4px 0 0 6px;padding:5px 10px}
+#quick .choices button[aria-busy=true]{opacity:1;background:var(--tintbtn);color:var(--blue)}
+@media(max-width:480px){
+  #quick .choices .shortcut{gap:4px}
+  #quick .choices svg{width:16px;height:16px}
+}
+@media(max-width:364px){
+  #quick .choices svg{display:none}
+}
+#quick .choices .shortcut{height:56px;min-width:0;margin:0;padding:10px 7px;border-radius:16px;border:1px solid var(--edge);font:inherit;font-size:16px;font-weight:550;color:var(--text);white-space:nowrap}
+#quick #quickVoice{position:absolute;top:auto;bottom:calc(100% + 10px);left:0;right:0;z-index:15;max-height:min(45dvh,var(--voice-room,340px));padding:15px;border:1px solid var(--edge);border-radius:17px;color:var(--text);background:var(--panel);box-shadow:0 10px 35px #10234230;backdrop-filter:none;-webkit-backdrop-filter:none;overscroll-behavior:contain}
+#quick #quickVoice.voiceBelow{top:calc(100% + 10px);bottom:auto}
+#quick #quickVoice :is(.voice-transcript,.voice-preview){color:var(--text)}
+#quick #quickVoice .voice-caption{color:var(--faded)}
+#quick:not(.talking) #wideChat{display:none}
+#home.focusChat #quick.agent{min-height:0;flex:1}
+#home.focusChat #quick .agentcard{min-height:0;flex:1}
+#home.focusChat #quick .chatStage{max-height:none;flex:1 1 0;min-height:100px}
+#home.focusChat #quick .choices{display:none}
+@media(min-width:761px) and (max-width:1100px){
+  #quick.agent .agentcard{padding:20px;min-height:360px;border-radius:25px}
+  #quick .agenthead h2{font-size:21px}
+  #quick .agentEmpty{min-height:140px}
+  #quick .agentEmpty b{font-size:21px}
+  #quick .choices{gap:10px}
+  #quick .choices .shortcut{font-size:14px;height:49px}
+}
+@media(max-width:760px){
+  #home #quick.agent{gap:12px;min-height:0;flex:none}
+  #quick.agent .agentcard{padding:16px;gap:11px;min-height:0;flex:none;border-radius:25px}
+  #quick .agenthead{gap:6px}
+  #quick .agenthead h2{font-size:19px}
+  #quick .agenthead .button{min-height:32px;font-size:12px;padding:6px 9px}
+  #quick .agentSettings>summary{gap:7px}
+  #quick .agentSettingsPanel{top:59px;left:10px;right:10px;padding:15px}
+  #quick .agentContext{display:none}
+  #quick.routePreview .agentContext{display:flex}
+  #quick.routePreview .agentContext :is(#relayState,#chatScopeSummary){display:none}
+  #quick .chatStage{display:none;min-height:0;padding:4px 0 8px}
+  #quick .agentEmpty{display:none}
+  #quick .composer{padding:0;background:none;border:0;border-radius:0}
+  #quick .composer:focus-within{outline:none}
+  #quick .agentcard:focus-within{outline:1px solid var(--blue);outline-offset:2px}
+  #quick #question{min-height:66px;font-size:16px;padding:2px}
+  #quick .composeActions{gap:8px;margin-top:5px}
+  #quick .composeActions :is(button,select),#quick .agentModelDefault{font-size:13px;min-height:45px}
+  #quick .agentModel{max-width:35%}
+  #quick #homeModel{font-size:16px;padding:8px;max-width:130px}
+  #quick .agentModelDefault{padding:8px 10px}
+  #quick #speak{padding:9px 10px;font-size:14px}
+  #quick #ask{padding:9px 11px;min-width:58px;font-size:14px}
+  #quick .choices{gap:10px}
+  #quick .choices .shortcut{font-size:14px;border-radius:14px;height:45px}
+  #quick #quickMessages{gap:16px}
+  #quick #quickMessages article{font-size:14px}
+  #quick #quickMessages article>b{font-size:15px}
+  #quick #quickVoice{max-height:min(42dvh,var(--voice-room,300px));margin:0;box-shadow:0 10px 35px #10234230}
+  #home.focusChat #quick.agent{min-height:min(70dvh,570px)}
+  #home.focusChat #quick .chatStage{display:block;min-height:120px;max-height:52dvh}
+  #home.focusChat #quick .composer{padding-top:12px;border-top:1px solid var(--rule)}
+  #home.focusChat #quick .agentContext{display:flex;font-size:11px}
+}
+@media(prefers-reduced-motion:reduce){#quick *{scroll-behavior:auto}}
+
+.workspaceItem{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--rule);text-align:left}
+.workspaceItem>div{min-width:0;overflow-wrap:anywhere}
+.workspaceItem b,.workspaceItem small{display:block;white-space:normal;word-break:normal}
+.workspaceItem small{font-size:12px;color:var(--faded);line-height:1.5;margin-top:3px}
+.workspaceItem button{flex-shrink:0;min-height:44px}
+#activity .workspacePending{display:block;white-space:normal;max-width:100%;overflow-wrap:anywhere;text-align:left;padding:11px 16px;margin:8px 0 14px;border:1px solid var(--rule);border-radius:12px;color:var(--blue);background:var(--tintbtn)}

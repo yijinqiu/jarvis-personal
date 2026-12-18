@@ -11,7 +11,7 @@ final class JarvisApp: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigati
     let input = Pipe()
     var buffer = Data()
     var terminating = false
-    private var desktop: Host?
+    private var desktop: RemoteBridge?
 
     static func main() {
         let app = NSApplication.shared
@@ -61,7 +61,7 @@ final class JarvisApp: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigati
         process.executableURL = URL(fileURLWithPath: exe)
         process.environment = env
         process.currentDirectoryURL = base
-        process.arguments = ["server/start.mjs","--mac-ui","--inline-desktop"]
+        process.arguments = ["server/start.mjs","--mac-ui","--remote-core"]
         process.standardOutput = channel
         process.standardInput = input
         channel.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -115,17 +115,15 @@ final class JarvisApp: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigati
         while let pos=buffer.firstIndex(of:10) {
             let line=String(decoding:buffer[..<pos],as:UTF8.self)
             buffer.removeSubrange(...pos)
-            // The service writes only the host bootstrap URL and framed desktop
-            // commands. Binary video/status packets travel back on its private stdin.
             if line.hasPrefix("desktop\t") {
-                guard !terminating, line.utf8.count <= 65546,
-                      let command = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(8).utf8)) as? [String:Any] else {continue}
-                if desktop == nil, command["type"] as? String == "attach" {
-                    let host = Host(output: input.fileHandleForWriting.fileDescriptor)
-                    desktop = host
-                    host.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+                guard !terminating, line.utf8.count <= 65544 else { continue }
+                let message = String(line.dropFirst(8))
+                if desktop == nil, message == #"{"type":"attach"}"# {
+                    let bridge = RemoteBridge(output: input.fileHandleForWriting)
+                    desktop = bridge
+                    bridge.start()
                 } else {
-                    desktop?.handle(command)
+                    desktop?.command(message)
                 }
                 continue
             }
@@ -153,7 +151,7 @@ final class JarvisApp: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigati
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {reveal();return true}
     func applicationWillTerminate(_ notification: Notification) {
         terminating=true
-        desktop?.hostWillExit()
+        desktop?.stop()
         input.fileHandleForWriting.closeFile()
         if process.isRunning {process.terminate()}
     }

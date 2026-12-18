@@ -1,0 +1,525 @@
+/* Text-first task and website feeds. Load after app.css and console.css. */
+.deskContent > :is(.jobs, .sites) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+#agentTasks.tasklist {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0 24px;
+  border-radius: 24px;
+  overflow: auto;
+}
+
+#agentTasks > .taskrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 84px;
+  flex: 1 0 auto;
+}
+
+#agentTasks > .taskrow + .taskrow,
+#agentTasks > .taskEmpty + .taskrow {
+  border-top: 1px solid var(--rule);
+}
+
+#agentTasks .taskname {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-self: stretch;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 0;
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--ui, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);
+  text-align: left;
+  white-space: normal;
+}
+
+#agentTasks .taskname > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 13px;
+  width: 100%;
+  min-width: 0;
+}
+
+#agentTasks .taskname b {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+#agentTasks .taskname time {
+  color: var(--weak);
+  font-size: 12px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+#agentTasks .taskname small {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faded);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+#agentTasks .taskname .taskMeta {
+  color: var(--weak);
+  font-size: 12px;
+}
+
+#agentTasks .taskAction,
+#agentTasks .taskMore,
+.feedTools button,
+.feedProject > button:not(.feedProjectOpen),
+.feedSite > button {
+  min-height: 40px;
+  margin: 0;
+  padding: 9px 13px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--tintbtn);
+  box-shadow: none;
+  color: var(--hint);
+  font: 550 14px/1.35 var(--ui, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);
+  white-space: nowrap;
+}
+
+#agentTasks .taskAction {
+  flex: none;
+}
+
+#agentTasks .taskMore {
+  flex: none;
+  width: 100%;
+  min-height: 40px;
+  padding: 9px 0;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+  background: transparent;
+  white-space: normal;
+}
+
+#agentTasks .taskEmpty {
+  padding: 12px 0;
+  color: var(--faded);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+#sitePager {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  margin-right: 6px;
+  height: 35px;
+  background: var(--tile);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  border-radius: 12px;
+  color: var(--faded);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#serverJump { margin-right: auto; }
+#allSites { gap: 0; }
+
+#sitePager button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 11px;
+  color: var(--hint);
+  font-size: 14px;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+#siteTiles.webtiles {
+  display: flex;
+  flex: 1;
+  position: relative;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+  min-height: 156px;
+  padding: 0;
+  overflow: auto hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+#siteTiles .siteGroup {
+  display: grid;
+  flex: 0 0 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+#siteTiles.compactSites .siteGroup {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+#siteTiles.webtiles .siteTile.site {
+  display: flex;
+  flex: initial;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  height: auto;
+  min-height: 44px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 15px;
+  box-shadow: inset 0 1px var(--light-edge), inset 0 0 0 1px var(--edge);
+  color: var(--text);
+  font: 560 15px/1.25 var(--ui, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  scroll-snap-align: none;
+  scroll-snap-stop: normal;
+  touch-action: manipulation;
+}
+
+#siteTiles .siteTile span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+/* The first screen keeps its own height. The server sits below it in the
+   page's normal scroll area, outside both the chat and horizontal site rail. */
+#home.focusChat #serverMonitor { display: none; }
+#serverMonitor {
+  max-width: 1320px;
+  margin: 16px auto 0;
+  padding: 10px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+#serverMonitor .groupTitle { gap: 12px; }
+#serverMonitor .groupTitle span { color: var(--faded); font-size: 14px; margin-right: auto; }
+#serverHeading:focus { outline: none; }
+.serverPanel { padding: 20px 26px 14px; border-radius: 24px; }
+#serverStatus, #serverRankNote { color: var(--faded); font-size: 13px; line-height: 1.5; }
+#serverStatus.expired { color: var(--pink); }
+
+#serverUsage {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 18px 0 22px;
+}
+
+#serverUsage > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 clamp(14px, 3vw, 40px);
+}
+
+#serverUsage > div:first-child { padding-left: 0; }
+#serverUsage > div:last-child { padding-right: 0; }
+#serverUsage > div + div { border-left: 1px solid var(--rule); }
+#serverUsage span { font-size: 15px; font-weight: 550; }
+#serverUsage strong { font-size: 34px; line-height: 1.15; letter-spacing: -.03em; }
+#serverUsage small { color: var(--faded); font-size: 13px; }
+.serverBar { height: 6px; border-radius: 5px; background: var(--rule); }
+.serverBar > div { height: 100%; border-radius: inherit; background: var(--blue); }
+
+#serverRanking { border-top: 1px solid var(--rule); padding-top: 18px; }
+.serverRankTitle, .serverRankTitle [role=group] { display: flex; align-items: center; }
+.serverRankTitle { justify-content: space-between; gap: 6px; }
+.serverRankTitle h3 { font-size: 18px; margin: 0; }
+.serverRankTitle [role=group] { padding: 3px; background: var(--tile); border-radius: 14px; }
+.serverRankTitle button, #serverMore {
+  color: var(--faded);
+  background: transparent;
+  border: 0;
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 550;
+  padding-inline: 18px;
+}
+.serverRankTitle button[aria-pressed=true] { color: var(--hint); background: var(--tintbtn); }
+#serverRankNote { margin: 6px 0 10px; }
+#serverSites { list-style: none; padding: 0; margin: 0; }
+#serverSites li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 2fr) minmax(0, 4fr) 100px;
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 9px 0;
+}
+#serverSites li + li { border-top: 1px solid var(--rule); }
+.serverPosition { color: var(--weak); font-size: 13px; text-align: center; }
+.serverSiteName { overflow-wrap: anywhere; }
+.serverSiteName small { color: var(--faded); margin-left: 6px; white-space: nowrap; }
+#serverSites strong { text-align: right; font-size: 14px; font-weight: 560; }
+#serverMore { width: 100%; min-height: 44px; margin-top: 6px; color: var(--hint); background: var(--tintbtn); }
+
+.feedSearch {
+  margin-bottom: 14px;
+}
+
+.feedSearch input,
+input.feedSearch {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 11px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  background: var(--tile);
+  color: var(--text);
+  font: 400 16px/1.4 var(--ui, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);
+}
+
+.feedSearch input::placeholder,
+input.feedSearch::placeholder {
+  color: var(--weak);
+}
+
+.feedSearch input:focus,
+input.feedSearch:focus {
+  border-color: var(--hint);
+  outline: 2px solid var(--tintbtn);
+  outline-offset: 2px;
+}
+
+.feedTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.feedTools button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--hint);
+  color: var(--hint);
+}
+
+.feedProjects,
+.feedSites {
+  min-width: 0;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  padding: 0 15px;
+  background: var(--tile);
+}
+
+.feedProject,
+.feedSite {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 13px 0;
+}
+
+.feedProject + .feedProject,
+.feedSite + .feedSite {
+  border-top: 1px solid var(--rule);
+}
+
+.feedProject .feedProjectOpen,
+.feedSite .feedSiteOpen {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 0;
+  margin: 0;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--ui, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);
+  text-align: left;
+  text-decoration: none;
+  white-space: normal;
+}
+
+:is(.feedProjectOpen, .feedSiteOpen) :is(strong, b) {
+  max-width: 100%;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+:is(.feedProjectOpen, .feedSiteOpen) small {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--faded);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.feedProject > button:not(.feedProjectOpen),
+.feedSite > button {
+  flex: none;
+}
+
+:is(#agentTasks, #siteTiles.webtiles, .feedTools, .feedProjects, .feedSites) :is(button, a):focus-visible {
+  outline: 2px solid var(--hint);
+  outline-offset: 3px;
+}
+
+#agentTasks .taskname:focus-visible,
+#siteTiles.webtiles .siteTile.site:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (hover: hover) {
+  #agentTasks .taskname:hover,
+  .feedProject .feedProjectOpen:hover,
+  .feedSite .feedSiteOpen:hover {
+    background: transparent;
+    color: var(--hint);
+    filter: none;
+  }
+
+  #agentTasks .taskAction:hover,
+  #agentTasks .taskMore:hover,
+  .feedTools button:hover,
+  .feedProject > button:not(.feedProjectOpen):hover,
+  .feedSite > button:hover {
+    background: var(--tile);
+    color: var(--hint);
+    filter: none;
+  }
+
+  #siteTiles.webtiles .siteTile.site:hover {
+    color: var(--hint);
+    filter: brightness(1.04);
+    text-decoration: none;
+  }
+}
+
+@media (max-width: 1000px) {
+  #sitePager { height: 32px; font-size: 12px; margin-right: 3px; border-radius: 10px; }
+  #sitePager button { font-size: 13px; padding: 0 8px; }
+  #siteTiles .siteGroup { gap: 8px; }
+  #siteTiles.webtiles .siteTile.site { border-radius: 13px; font-size: 14px; }
+  #serverJump { padding-inline: 9px; }
+}
+
+/* Keep twelve sites available on portrait tablets without narrowing the labels. */
+@media (min-width: 761px) and (max-width: 1000px) and (min-height: 760px) {
+  #siteTiles .siteGroup {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .deskContent > .jobs, .deskContent > .sites { min-height: auto; }
+  #agentTasks.tasklist { flex: 1 0 auto; overflow: visible; }
+  #siteTiles.webtiles { flex: 1 0 auto; }
+  #agentTasks.tasklist { padding: 0 17px; border-radius: 21px; }
+  #agentTasks > .taskrow { gap: 10px; min-height: 72px; }
+  #agentTasks .taskname { gap: 5px; padding: 9px 0; }
+  #agentTasks .taskname > div { gap: 3px 10px; }
+  #agentTasks .taskname b { font-size: 15.5px; }
+  #agentTasks .taskname small { font-size: 13px; }
+  #agentTasks .taskname .taskMeta { font-size: 12px; }
+  #agentTasks .taskAction { min-height: 40px; padding: 9px 11px; border-radius: 11px; font-size: 13px; }
+  .feedProjects, .feedSites { padding: 0 12px; }
+  .feedSite { flex-wrap: wrap; gap: 7px; }
+  .feedSite .feedSiteOpen { flex-basis: 100%; }
+  .feedProject > button:not(.feedProjectOpen), .feedSite > button { font-size: 13px; padding: 9px 11px; }
+  #serverMonitor { margin-top: 2px; }
+  #serverMonitor .groupTitle { gap: 8px; }
+  #serverMonitor .groupTitle span, #serverStatus, #serverRankNote { font-size: 12px; }
+  .serverPanel { padding: 16px; border-radius: 21px; }
+  #serverUsage { margin: 14px 0 18px; }
+  #serverUsage > div { gap: 7px; padding-inline: 10px; }
+  #serverUsage span { font-size: 13px; }
+  #serverUsage strong { font-size: clamp(19px, 5.5vw, 26px); }
+  #serverUsage small { font-size: 11px; line-height: 1.45; }
+  #serverRanking { padding-top: 12px; }
+  .serverRankTitle h3 { font-size: 16px; }
+  .serverRankTitle button { padding-inline: 14px; font-size: 13px; }
+  #serverSites li { grid-template-columns: 16px minmax(0, 1fr) auto; gap: 6px 9px; padding: 11px 0; }
+  .serverSiteName { font-size: 14px; }
+  #serverSites strong { font-size: 13px; }
+  #serverSites .serverBar { grid-area: 2 / 2 / 3 / -1; height: 5px; }
+}
+
+@media (min-width: 761px) and (max-width: 829px) {
+  #allSites { padding-inline: 8px; }
+  .sites .groupTitle { gap: 4px; }
+}
+@media (max-width: 374px) {
+  .sites .groupTitle { gap: 4px; margin-inline: 0; }
+  #allSites { padding-inline: 8px; }
+  #allSites span { display: none; }
+  #sitePager { margin-right: 0; }
+}
+
+@media (max-width: 360px) {
+  #agentTasks.tasklist { padding: 0 13px; }
+  #agentTasks > .taskrow { flex-wrap: wrap; gap: 0 8px; padding: 12px 0; }
+  #agentTasks .taskname { flex-basis: 100%; padding: 2px 0 10px; }
+  #agentTasks .taskAction { margin-left: auto; }
+  .serverPanel { padding-inline: 12px; }
+  #serverUsage > div { padding-inline: 7px; }
+  .serverRankTitle button { padding-inline: 10px; }
+  .feedProject { flex-wrap: wrap; }
+  .feedProject .feedProjectOpen { flex-basis: 100%; }
+  .feedTools button { flex: 1 1 auto; }
+}
