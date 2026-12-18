@@ -54,6 +54,8 @@
 .jt-head,.jt-heading{justify-content:space-between;gap:12px}
 .jt-label{font-size:15px;font-weight:600;gap:10px;letter-spacing:.035em}
 .jt-label>span{width:18px;height:3px;background:var(--jt-blue);border-radius:3px}
+.jt-label small{font-size:13px;font-weight:400;letter-spacing:0;color:var(--jt-text)}
+#gate .jt-jump{display:none}
 .jt-github{gap:8px;min-height:38px;padding:0 13px;border-radius:12px;color:var(--jt-ink);text-decoration:none;font-size:14px;font-weight:550;border:1px solid var(--jt-rule);background:var(--jt-surface)}
 .jt-github svg:last-child{transform:rotate(-45deg);width:16px}
 .jt-github:hover{text-decoration:none;color:var(--jt-blue);border-color:currentColor}
@@ -179,6 +181,10 @@
 }
 @media(max-width:900px){
   #gate.tourOpen{display:block}
+  #gate.tourOpen .jt-jump{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:6px 12px;border:1px solid var(--jt-rule);border-radius:12px;box-shadow:none;background:var(--jt-surface);font:550 14px/1.4 var(--ui);letter-spacing:0;color:var(--jt-blue)}
+  #gate.tourOpen .word .jt-jump{margin-left:auto}
+  #gate.tourOpen .word{scroll-margin-top:max(26px,env(safe-area-inset-top))}
+  .jt-label small{display:none}
   #gate.tourOpen .cabinet{padding: max(26px,env(safe-area-inset-top)) max(6vw,env(safe-area-inset-right)) 26px max(6vw,env(safe-area-inset-left));gap:24px}
   #gate.tourOpen .word{font-size:26px}
   .gateMark{width:30px;height:30px}

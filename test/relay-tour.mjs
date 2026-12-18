@@ -61,6 +61,8 @@ try{
   assert.match(await github.getAttribute('href'),/^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/?$/)
   assert.doesNotMatch(await github.getAttribute('href'),/tyqnn9-dotcom\/jarvis_codex_connection/i)
   assert.equal(await tabs.count(),4)
+  assert.match(await tour.locator('.jt-heading h2').innerText(),/贾维斯个人控制中心/)
+  assert.equal(await page.getByRole('button',{name:'了解贾维斯'}).isVisible(),false)
   assert.equal(await selected.count(),1)
   await field.fill(name)
   const views=new Set(),notes=new Set()
@@ -93,6 +95,8 @@ try{
 
   for(const width of [820,390,320]){
     await page.setViewportSize({width,height:844})
+    await page.getByRole('button',{name:'了解贾维斯'}).click()
+    assert.equal(await page.evaluate(()=>document.activeElement.matches('.jt-heading h2')),true)
     for(const tab of await tabs.all()){
       await tab.click()
       const overflow=await page.evaluate(()=>['html','#gate','#pair','#publicTour'].filter(selector=>{
@@ -101,6 +105,8 @@ try{
       }))
       assert.deepEqual(overflow,[],'Horizontal overflow at '+width+'px')
     }
+    await tour.getByRole('button',{name:'返回设备授权'}).click()
+    assert.equal(await page.evaluate(()=>document.activeElement.matches('.word .jt-jump')),true)
     assert.equal(await field.inputValue(),name)
     assert.ok(await page.isVisible('#requestAccess'))
   }

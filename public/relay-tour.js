@@ -2,8 +2,8 @@
 // examples may enter the public preview. No account, API, storage or live DOM.
 export const tourPages=[
   {
-    label:'首页',title:'一句话，调度多台设备',
-    intro:'用文字或语音交代任务，在首页看进度、查结果。',
+    label:'首页',title:'贾维斯个人控制中心',
+    intro:'用手机或电脑连接 Mac mini，跟进 Codex 任务、远程操作桌面，也能用语音控制家里的灯。',
     notes:[
       ['临时对话','文字或语音草稿 → 识别意图 → 分派给 Mac、安卓或 iPad','先校对语音草稿，再决定是否发送。日常任务可以自动匹配设备，也可以手动指定。'],
       ['正在执行','Mac 汇总项目状态 → 首页刷新 → 按会话标识追加指令','把各项目的进度放在一起。临时想到补充要求时，可以回到原任务继续。'],
@@ -126,12 +126,12 @@ function mount(tour){
   // All markup in this module is a build-time literal, never user or server data.
   tour.innerHTML=`${contours()}<div class="jt-inner">
     <div class="jt-head">
-      <div class="jt-label"><span></span>功能导览</div>
+      <div class="jt-label"><span></span>功能导览<small>点击数字查看实现路径和设计思路</small></div>
       <a class="jt-github" href="https://github.com/yijinqiu/jarvis-personal" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${git}GitHub 项目源码${arrow}</a>
     </div>
     <div class="jt-main">
       <div class="jt-heading">
-        <div aria-live="polite" aria-atomic="true"><h2></h2><p></p></div>
+        <div aria-live="polite" aria-atomic="true"><h2 tabindex="-1"></h2><p></p></div>
         <div class="jt-step"><span></span><button type="button" aria-label="上一页预览">${arrow}</button><button type="button" aria-label="下一页预览">${arrow}</button></div>
       </div>
       <div class="jt-frame">
@@ -148,11 +148,29 @@ function mount(tour){
           <div><b>实现路径</b><span></span></div>
           <div><b>设计思路</b><span></span></div>
         </div>
+        <button type="button" class="jt-jump" aria-controls="pair">返回设备授权</button>
       </div>
     </div>
   </div>`
   const find=s=>tour.querySelector(s),tabs=Array.from(tour.querySelectorAll('[role=tab]'))
   const screen=find('#jtSample'),links=find('.jt-links')
+  // Keep the current tab, draft device name and pending approval intact.
+  // Scroll within the gate without changing the entry URL or triggering login.
+  const gate=tour.closest('#gate'),word=gate.querySelector('.word')
+  const browse=document.createElement('button')
+  browse.type='button'
+  browse.textContent='了解贾维斯'
+  browse.className='jt-jump'
+  browse.setAttribute('aria-controls','publicTour')
+  word.append(browse)
+  browse.onclick=()=>{
+    find('.jt-heading h2').focus({preventScroll:true})
+    tour.scrollIntoView?.({block:'start'})
+  }
+  find('.jt-jump').onclick=()=>{
+    browse.focus({preventScroll:true})
+    word.scrollIntoView?.({block:'start'})
+  }
   let page=0
   function explain(index){
     const [,route,idea]=tourPages[page].notes[index]
